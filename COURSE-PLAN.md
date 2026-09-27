@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Module 0 built, awaiting review. Modules 1–6 not started.
+**Status**: Module 0 reviewed and tagged (`m00-threat-model`). Module 1 next; Modules 1–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -61,7 +61,7 @@ These apply from the first commit. Each one exists because v1 was missing it.
 
 Each module is **concept → build → attack it → checkpoint**, with the teaching text in `modules/NN-*/README.md`. Budget as in v1: 18–22 hours in total.
 
-### Module 0 — Threat model before code (~1.5h) — built
+### Module 0 — Threat model before code (~1.5h) — built, tagged `m00-threat-model`
 
 The two OWASP lists as working vocabulary; Least-Agency; *a rule binds only what it can check*; every threat ends closed or narrowed-with-residual. The "attack it" step is a paper exercise against the plan.
 

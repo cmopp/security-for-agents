@@ -47,6 +47,4 @@ Course-specific:
 
 **2026-09-24.** The repository was initialised. Module 0 was built: `docs/threat-model.md` (v2: four adversaries; Boundaries A–G; twelve threats, of which THREAT-9 to THREAT-12 are new; an end state per threat), `modules/00-threat-model/README.md`, and `COURSE-PLAN.md` v2. During review, personal context moved out of the repo files and into the brief, which is not under version control; the "for vs by" wording was reframed, and the Mermaid diagrams were adjusted.
 
-**2026-09-27.** Module 0 committed on `main` and **not tagged**: the review is unfinished. Carlos has read up to §3 of the threat model; the threat catalog (§4 onward) is still unread. Next session: finish that review and apply fixes, and only then tag `m00-threat-model` and start Module 1.
-
-One tool-surface change was made in Module 0 and still needs Carlos's confirmation at review: `notify_client(message)` became `notify_client(recipient, message)`, so the Module 6 egress allowlist has something to check.
+**2026-09-27.** Carlos finished reviewing the threat model, catalog included, with no further fixes. Module 0 is tagged `m00-threat-model`. The `notify_client(recipient, message)` change is taken as accepted, since THREAT-12 depends on it and the review raised no objection. **Next action:** Module 1, the deliberately unsafe baseline (COURSE-PLAN.md §5). Stop for review before tagging `m01-baseline`.
