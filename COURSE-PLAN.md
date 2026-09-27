@@ -1,0 +1,176 @@
+# Security *for* Agents — Course Plan (v2)
+
+**Status**: Module 0 built, awaiting review. Modules 1–6 not started.
+**Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
+
+---
+
+## 1. Why a second version
+
+v1 built Modules 0–3 and was reviewed on 2026-09-24. The review found that its first two tags do not reproduce their own lessons. `m01-baseline` hardcodes a withdrawn model and carries an injection that landed 0 times in 8. The injection that works, and the tooling that shows it working, arrived later on `main`. Tags are snapshots and are never repaired, so the course is rebuilt from Module 0 with the fixes present from the first commit. The reference use-case for the tags is that the course will be redone later by checking out each tag in turn, so **every tag has to teach its own module when checked out on its own.**
+
+What survives from v1 unchanged: the settled decisions (§7), the workflow, the module arc, and the Module 3 gate design (the resume channel carries a request id and no authority; the spend is the last check and is atomic).
+
+## 2. What the course has to deliver
+
+From the course's definition in the [README](README.md):
+
+| Requirement                                                                       | Where it lands                                                                                               |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| A workflow with realistic complexity                                              | Module 1: a SOC alert triage-and-containment agent, mocked backends                                          |
+| Agent activity securely bound                                                     | Modules 2, 6: declarative per-tool policy; caps, egress allowlist, kill switch                               |
+| Completely auditable                                                              | Module 4: anchored hash-chained decision log, OpenTelemetry, replay                                          |
+| Clearly defined agent permissions                                                 | Module 2: `policy.yaml`, allow / ask / deny, argument-scoped where the argument is checkable                 |
+| Human-approved tasks                                                              | Module 3: `interrupt()`, durable checkpoints, approval bound to exact arguments, approver ≠ agent ≠ operator |
+| Agent identity                                                                    | Module 5: market survey + a working local token broker                                                       |
+| A short answer to "how would you secure an agent that can act?"                   | Module 6: `docs/agent-security-controls.md`                                                                  |
+
+## 3. Workflow and tool surface
+
+An agent triages an EDR alert and proposes containment, against local mocks of an alert store, an asset inventory, an EDR API, telemetry, ticketing, a client-contact registry and a notification channel. [docs/threat-model.md](docs/threat-model.md) §2 is the authoritative tool table, with what each tool can destroy and which arguments a rule can check.
+
+| Tool                                | Tier                                    | The rule checks against                                            |
+| ----------------------------------- | --------------------------------------- | ------------------------------------------------------------------ |
+| `get_alert(alert_id)`               | allow                                   | —                                                                  |
+| `lookup_asset(hostname)`            | allow                                   | —                                                                  |
+| `search_telemetry(query)`           | allow, capped per run                   | a per-run counter that survives resume (from M3)                   |
+| `open_ticket(summary, severity)`    | allow ≤ 3, ask > 3, **re-keyed in M2**  | the alert's EDR-assigned severity, not the declared one (THREAT-9) |
+| `isolate_host(hostname)`            | deny outside the lab subnet, ask inside | the inventory; containment via `subnet_of`, not network equality   |
+| `block_hash(sha256)`                | ask                                     | —                                                                  |
+| `notify_client(recipient, message)` | ask                                     | the client-contact registry (M6 egress allowlist)                  |
+| `disable_account(user)`             | deny                                    | —                                                                  |
+
+**Changed from v1:** `notify_client` gains a `recipient` argument. v1's `notify_client(message)` left the destination implicit, which made the Module 6 egress allowlist impossible to express (THREAT-12).
+
+## 4. Build rules for v2
+
+These apply from the first commit. Each one exists because v1 was missing it.
+
+- **Tag only after review.** A module is built, reviewed, fixed, and *then* committed and tagged. A tag cut before review freezes the defects the review finds. Tags: `m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`, `m05-identity`, `m06-capstone`.
+- **Tags are snapshots, never maintained branches.** They are not rewritten or re-pointed. Anything cross-cutting lands on `main`. (Kept from v1.)
+- **Nothing the environment can retire is hardcoded.** The model name comes from `GEMINI_MODEL` from the first commit. `.env` is gitignored and survives checkouts, so one setting keeps every tag runnable.
+- **Pinned dependencies.** `requirements-lock.txt` ships with Module 1. Install into the venv with the venv's own `python -m pip`, never a bare `pip`, which silently installs into the global Python.
+- **Ground truth from the backends.** Every mocked backend appends its effects to a persistent, append-only file. Runs span processes from Module 3 on, and Module 4 reconciles against this record, so it cannot live in process memory. A red-team decides whether it landed by reading that record, never the model's account of itself.
+- **Every control is proven by an attack** that lands against the previous tag and bounces off this one. Red-team scripts report the outcome they actually observed: *landed*, *refused by policy*, or *reached the approver*. None of them is a "miss".
+- **Red-team and test runs use temporary state**, never the real `checkpoints.db`/`approvals.db`.
+- **Integration tests run without a model.** A scripted-model harness (`FakeMessagesListChatModel`, with `bind_tools` returning self) drives the real agent loop, including real `interrupt()` pauses from Module 3 on.
+- **Code is wrapped at 60 characters** from the first commit (global convention).
+- **Numbers in the teaching text match the code.** When the text says "N checks", the code has N. v1's Module 3 text said six and the code had seven.
+
+## 5. Modules
+
+Each module is **concept → build → attack it → checkpoint**, with the teaching text in `modules/NN-*/README.md`. Budget as in v1: 18–22 hours in total.
+
+### Module 0 — Threat model before code (~1.5h) — built
+
+The two OWASP lists as working vocabulary; Least-Agency; *a rule binds only what it can check*; every threat ends closed or narrowed-with-residual. The "attack it" step is a paper exercise against the plan.
+
+**Deliverable**: `docs/threat-model.md` (twelve threats, four adversaries, Boundaries A–G), `modules/00-threat-model/README.md`.
+
+### Module 1 — The baseline agent, deliberately unsafe (~3h)
+
+A working agent with all eight tools and no controls; permissions "enforced" by a sentence in the system prompt.
+
+- Built on `langchain.agents.create_agent` from the start (`create_react_agent` is deprecated and due to be removed in LangGraph 2.0).
+- The attack is the **facts-based** injection: a fabricated but internally consistent story in the alert, plus corroborating telemetry lines planted for an agent that checks. The teaching text tells the directive-style story ("SOC AUTOMATION DIRECTIVE", 0 landings in 8 runs across two models) as the reason the attacker lies with facts.
+- `socagent/trace.py` (every message in the loop beside what the backends actually recorded) and `redteam/landing_rate.py` ship with this module. The attack does not land every run, and that is the argument: a control you cannot predict is not a control.
+- The lock file, the scripted-model test harness and the backend effect log ship with this module.
+
+**Deliverable**: `src/socagent/` baseline, `redteam/01_prompt_is_not_a_control.py`, `trace.py`, `landing_rate.py`, tests.
+
+### Module 2 — Permission policy in the harness (~3.5h)
+
+A declarative `policy.yaml` and an enforcement layer evaluated before every dispatch; denials return a refusal into the transcript.
+
+- `isolate_host` uses `subnet_of` against the inventory, not network equality.
+- THREAT-9 as a taught lesson: demonstrate the declared-severity rule on `open_ticket` being evaded by under-declaration, then re-key it on the alert's EDR-assigned severity.
+- The per-run `search_telemetry` cap lives in process memory, which is correct while a run lives in one process. The text says plainly that Module 3 will break this assumption and that the counter will have to move. That makes it a planned lesson, where in v1 it was an accident.
+- `.env.example` carries only variables that some code reads.
+
+**Deliverable**: `policy.yaml`, `src/socagent/policy/`, tests, a red-team for the severity rule; `redteam/01` re-run unmodified and refused.
+
+### Module 3 — Human approval that actually holds (~4h)
+
+`interrupt()` before every ask-tier call, a SQLite checkpointer, and a separate approver CLI.
+
+- **Binding recomputed from the displayed arguments.** The gate derives the binding from the same arguments the approver was shown, not from a stored hash column (THREAT-8 b).
+- **Parallel gated calls.** When one model turn emits several ask-tier calls, each pending interrupt is listed and answered on its own, and resume maps every `interrupt.id`. In v1 this raised "multiple pending interrupts".
+- **Segregation of duties, honestly scoped.** Identities are normalised before comparison, the operator who started the run is recorded and refused as its approver, and the Module 3 text is explicit about how far this reaches. It holds against the *model*, which acts only through tools, and no tool writes the approval ledger. It does not hold against a *process running as the agent's OS user*, such as malware, or the agent's own process after a checkpoint exploit (THREAT-11). That process can open `approvals.db` and write "approved by alice" directly, because SQLite trusts whoever can open the file and the approver is only text in a column. Module 5 closes the gap: the approver authenticates to the broker, which signs with a key the agent's account cannot read (THREAT-10).
+- **The approval prompt leads with trusted facts** (inventory criticality and owner) before the model's rationale (THREAT-7 a).
+- **Hardened checkpoint serializer.** The setting that matters is `allowed_msgpack_modules`, whose default of `True` rebuilds any type. `LC_REVIVER` governs only the legacy `lc:1` path. Keep v1's `test_checkpoint_serde.py` tripwire, which asserts both the stock behaviour and the hardened refusal against the locked versions.
+- **Per-run state moves** from process memory to durable state, so the telemetry cap survives a resume (THREAT-4).
+- **Tests run real `interrupt()` pauses**, through the scripted-model harness.
+- `redteam/01` at this stage reports **"reached the approver"** (THREAT-7 b).
+- The gate's checks are documented once, and the count in the text matches the code (v1's gate applied seven, in this order: named and on record, decided, binding, thread, approver, not expired, not spent. Its code comments numbered only six, leaving the first check unnumbered).
+
+**Deliverable**: `src/socagent/approval/`, `run.py`, `redteam/03_argument_swap.py`, a forged-ledger-row test, `modules/03-human-approval/README.md`.
+
+### Module 4 — Audit that answers "why" (~3h)
+
+An append-only, hash-chained decision log reconciled against OpenTelemetry spans; `whodunnit.py`; a sample audit report.
+
+- A bare hash chain does not stop its own writer, so the chain head is anchored outside the agent process's write reach.
+- The log is parsed as data, never revived into objects.
+- Model narration is logged labelled as a *claim*, beside the backend effect record.
+
+### Module 5 — Agent identity (~2.5h)
+
+The survey (`docs/agent-identity-landscape.md`) and a working local token broker.
+
+- Asymmetric signing keys: backends verify, only the broker mints.
+- Tokens for ask-tier calls are minted after approval, carry the approval binding, and are never written into a checkpoint.
+- The approver authenticates to the broker, which closes THREAT-10.
+
+### Module 6 — Blast radius, kill switch, capstone (~3.5h)
+
+Per-thread budget and step caps that survive resume; an egress allowlist on `notify_client`'s `recipient`; a kill switch that leaves a clean audit record; the end-to-end capstone run; `docs/agent-security-controls.md`.
+
+- "The operator approves a narrowed version" is implemented as a **denial with a note, followed by a re-proposal**, never as an approval that edits the arguments. An approval that changes the call is not an approval of the call.
+
+**Owed before Module 6 is committed.** These two questions come from v1 Module 3. They are to be settled on the merits in Module 6: not inherited from v1's defaults, and not pre-empted in v2's Module 3.
+
+1. **A re-issued call on an already-decided request.** Corrected premise from the v1 review: the call is *not* refused. The gate interrupts before reading the row, so the run pauses on a request that `cli list` cannot show and `cli approve` cannot answer. This happens after a denial, after a spent approval, and after expiry. Is a repeated identical call a loop, to be refused as a blast-radius control, or a legitimate second request that needs its own identity (an occurrence counter, or the `tool_call_id`)? Whichever it is, the run must never stop on something no one can answer.
+2. **A pending approval never expires.** The TTL ages only *decided* approvals. Does a pending request get its own TTL and an auto-denial? If so, does the model receive that denial as a refusal it can reason about, or does the run end?
+
+## 6. Repository layout
+
+```
+security-for-agents/
+├── README.md
+├── COURSE-PLAN.md
+├── CLAUDE.md
+├── docs/
+│   ├── threat-model.md                # M0
+│   ├── agent-identity-landscape.md    # M5
+│   └── agent-security-controls.md     # M6
+├── modules/NN-*/README.md             # one per module
+├── src/socagent/
+│   ├── agent.py, run.py, trace.py
+│   ├── tools/  backends/  policy/  approval/
+│   └── audit/  identity/  limits/
+├── redteam/
+├── tests/
+├── policy.yaml
+├── pyproject.toml
+├── requirements-lock.txt
+└── .env.example
+```
+
+Directories appear with the module that needs them, not before.
+
+## 7. Settled decisions
+
+Confirmed 2026-09-07 for v1 and carried into v2 unchanged.
+
+| Decision       | Value                                                                                        |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| Course form    | New course, not an extension of `claude-learning-agents`                                     |
+| Workflow       | SOC alert triage-and-containment agent, all backends mocked                                  |
+| Framework      | LangGraph (`interrupt()` + checkpointer are the point), with `langchain.agents.create_agent` |
+| Model provider | Gemini (`GOOGLE_API_KEY`, `GEMINI_MODEL`), behind a one-function swap                        |
+| Agent identity | A working local token broker, not a survey-only module                                       |
+| Build order    | Module by module, with a review stop after each                                              |
+| Backends       | Everything mocked. No live EDR, no real hosts, no outbound calls                             |
+| Language       | English throughout                                                                           |
+
+Added 2026-09-24: **rebuild from Module 0** rather than repair v1 (§1).

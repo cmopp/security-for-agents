@@ -1,0 +1,25 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.db
+*.sqlite3
+.DS_Store
+
+# transcripts and other sensitive content (single-underscore prefix only —
+# Python dunder filenames are exempted below, not by the leading "__",
+# which would also re-include __pycache__/)
+_*
+!__init__.py
+!__main__.py
+
+# _index.md is a folder catalogue, not sensitive content.
+!_index.md
+
+# editor workspaces hold local paths
+*.code-workspace
