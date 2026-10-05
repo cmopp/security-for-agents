@@ -1,0 +1,46 @@
+[project]
+name = "socagent"
+version = "0.1.0"
+description = "Security for Agents: a SOC alert triage-and-containment agent used to teach agent-side security controls."
+requires-python = ">=3.11"
+# Loose floors for reading; the versions this tag was
+# built and tested on are in requirements-lock.txt.
+dependencies = [
+    "langchain>=1.4",
+    "langgraph>=1.2",
+    "langchain-core>=1.6",
+    "langchain-google-genai>=4.4",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+# Static analysis only: conftest.py puts redteam/ on
+# sys.path at runtime, which Pylance cannot see. A
+# [tool.pyright] section switches Pylance to "standard"
+# checking unless told otherwise; keep its default.
+[tool.pyright]
+extraPaths = ["redteam", "tests"]
+typeCheckingMode = "off"
+
+# The course keeps code to 60 characters a line. The
+# editor formats on save, and Ruff and Black default to
+# 88: without these, one save reflows a whole file.
+[tool.ruff]
+line-length = 60
+
+[tool.black]
+line-length = 60
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

@@ -11,6 +11,10 @@ venv/
 *.sqlite3
 .DS_Store
 
+# runtime state: the backend record (and, from Module 3,
+# the checkpoint and approval databases)
+state/
+
 # transcripts and other sensitive content (single-underscore prefix only —
 # Python dunder filenames are exempted below, not by the leading "__",
 # which would also re-include __pycache__/)

@@ -17,4 +17,4 @@ Start at [modules/00-threat-model/README.md](modules/00-threat-model/README.md).
 
 ## Status
 
-Module 0 is built. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.
+Module 0 is built and tagged. Module 1 is built and reviewed; its [README](modules/01-baseline-agent/README.md) has the setup steps. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.

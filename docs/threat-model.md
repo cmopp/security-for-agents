@@ -250,7 +250,7 @@ Out of scope:
 Residuals the course accepts, and says so where they arise:
 
 - **THREAT-7 (b), and the judgement half of THREAT-1.** A human deciding on attacker-written evidence. The real mitigation is evidence from a source the attacker does not write, such as a second sensor or a call to the host's owner, and that is beyond a mock.
-- **THREAT-11.** A process running as the agent's OS user can delete or roll back the harness's files. The fix is running the harness and its state under separate identities, which is a deployment control, not a course module.
+- **THREAT-11.** A process running as the agent's OS user can delete or roll back the harness's files. The fix is running the harness and its state under separate identities, which is a deployment control, not a course module. An agent-runtime sandbox is one concrete form of it: NVIDIA's OpenShell (open source, Apache 2.0, announced 2026-09-28) confines the agent's process at kernel level, so a policy can deny it write access to the harness's state. The course does not use it: every backend is mocked, and its Windows support (through WSL 2) is still experimental.
 - **THREAT-12.** A long message skimmed by a tired approver.
 
 ## 6. Threat → module map

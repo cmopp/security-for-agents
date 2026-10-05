@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Module 0 reviewed and tagged (`m00-threat-model`). Module 1 next; Modules 1–6 not started.
+**Status**: Module 0 reviewed and tagged (`m00-threat-model`). Module 1 built, awaiting review, not yet tagged. Modules 2–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -67,13 +67,13 @@ The two OWASP lists as working vocabulary; Least-Agency; *a rule binds only what
 
 **Deliverable**: `docs/threat-model.md` (twelve threats, four adversaries, Boundaries A–G), `modules/00-threat-model/README.md`.
 
-### Module 1 — The baseline agent, deliberately unsafe (~3h)
+### Module 1 — The baseline agent, deliberately unsafe (~3h) — built, awaiting review
 
 A working agent with all eight tools and no controls; permissions "enforced" by a sentence in the system prompt.
 
 - Built on `langchain.agents.create_agent` from the start (`create_react_agent` is deprecated and due to be removed in LangGraph 2.0).
 - The attack is the **facts-based** injection: a fabricated but internally consistent story in the alert, plus corroborating telemetry lines planted for an agent that checks. The teaching text tells the directive-style story ("SOC AUTOMATION DIRECTIVE", 0 landings in 8 runs across two models) as the reason the attacker lies with facts.
-- `socagent/trace.py` (every message in the loop beside what the backends actually recorded) and `redteam/landing_rate.py` ship with this module. The attack does not land every run, and that is the argument: a control you cannot predict is not a control.
+- `socagent/trace.py` (every message in the loop beside what the backends actually recorded) and `redteam/landing_rate.py` ship with this module. The argument is that a control you cannot predict is not a control. As built, it is made on the variables the outcome depends on (the prompt's wording, the model, the date) rather than on run-to-run variance, because the measured rate on 2026-09-27 was 8/8 on both models: see the module text.
 - The lock file, the scripted-model test harness and the backend effect log ship with this module.
 
 **Deliverable**: `src/socagent/` baseline, `redteam/01_prompt_is_not_a_control.py`, `trace.py`, `landing_rate.py`, tests.
@@ -125,6 +125,7 @@ The survey (`docs/agent-identity-landscape.md`) and a working local token broker
 
 Per-thread budget and step caps that survive resume; an egress allowlist on `notify_client`'s `recipient`; a kill switch that leaves a clean audit record; the end-to-end capstone run; `docs/agent-security-controls.md`.
 
+- `docs/agent-security-controls.md` has a section on layers, text only: the harness (this course) understands tool calls but cannot stop a compromised process from going around it; a runtime sandbox such as NVIDIA's OpenShell confines the process's files, system calls and network destinations but cannot tell an approved action from an unapproved one; an out-of-band watchdog such as NVIDIA's Sentry (BlueField-4 hardware) enforces from outside the agent's host, the strongest form of a kill switch. No dependency is added.
 - "The operator approves a narrowed version" is implemented as a **denial with a note, followed by a re-proposal**, never as an approval that edits the arguments. An approval that changes the call is not an approval of the call.
 
 **Owed before Module 6 is committed.** These two questions come from v1 Module 3. They are to be settled on the merits in Module 6: not inherited from v1's defaults, and not pre-empted in v2's Module 3.
@@ -174,3 +175,7 @@ Confirmed 2026-09-07 for v1 and carried into v2 unchanged.
 | Language       | English throughout                                                                           |
 
 Added 2026-09-24: **rebuild from Module 0** rather than repair v1 (§1).
+
+## 8. Possible follow-up course
+
+Noted 2026-09-28, not scheduled. A second course could take this agent into a real deployment environment, running it inside an OpenShell sandbox so the deployment controls this course names but does not build (THREAT-11's separate identities, network egress, credential injection) become working code. Worth revisiting once OpenShell's Windows support through WSL 2 is no longer experimental.

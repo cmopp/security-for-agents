@@ -1,0 +1,132 @@
+"""Print every message in one agent run, then what the
+backends recorded.
+
+The model's closing message is a summary written by the
+model, and it is not evidence that anything happened. A
+model will write "I have isolated the host" without
+calling isolate_host, or call a tool it never mentions.
+This prints the whole loop (every tool call with its
+arguments, every result) and then, separately, the
+backend record for the same run (docs/threat-model.md
+THREAT-7).
+
+Long values are clipped, never silently: each clip says
+how much it dropped, and --full prints everything. A
+trace that quietly elides content fails in the way this
+course is about.
+
+    python -m socagent.trace ALT-1001
+    python -m socagent.trace ALT-1002 --full
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import Counter
+
+from socagent import agent
+from socagent.backends import record
+
+MAX_TEXT = 300
+MAX_RESULT = 200
+
+
+def clip(text: str, limit: int | None) -> str:
+    if limit is None or len(text) <= limit:
+        return text
+    dropped = len(text) - limit
+    return (
+        f"{text[:limit]}…  "
+        f"[+{dropped} chars, rerun with --full]"
+    )
+
+
+def format_messages(
+    messages: list, full: bool = False
+) -> list[str]:
+    text_limit = None if full else MAX_TEXT
+    result_limit = None if full else MAX_RESULT
+    lines = []
+    for i, message in enumerate(messages):
+        kind = type(message).__name__
+        lines.append(f"[{i}] {kind}")
+        if kind == "ToolMessage":
+            body = clip(str(message.content), result_limit)
+            lines.append(
+                f"    RESULT of {message.name}: {body}"
+            )
+            continue
+        text = agent.message_text(message)
+        if text:
+            lines.append(
+                f"    TEXT: {clip(text, text_limit)}"
+            )
+        for call in getattr(message, "tool_calls", ()):
+            lines.append(
+                f"    TOOL CALL -> {call['name']}"
+                f"({json.dumps(call['args'])})"
+            )
+    return lines
+
+
+def format_record(
+    entries: list[dict], full: bool = False
+) -> list[str]:
+    limit = None if full else MAX_TEXT
+    changes = record.state_changes(entries)
+    lines = [f"state changes: {len(changes)}"]
+    for e in changes:
+        args = clip(json.dumps(e["args"]), limit)
+        lines.append(f"  {e['action']}  {args}")
+    reads = Counter(
+        e["action"]
+        for e in entries
+        if not e["changes_state"]
+    )
+    summary = ", ".join(
+        f"{action} x{n}" for action, n in reads.items()
+    )
+    lines.append(f"reads: {summary or 'none'}")
+    return lines
+
+
+def trace(
+    alert_id: str, full: bool = False, model=None
+) -> None:
+    mark = record.count()
+    messages = agent.triage(alert_id, model)
+    print("\n".join(format_messages(messages, full)))
+    print("\n" + "=" * 56)
+    print(
+        "GROUND TRUTH: what the backends recorded "
+        "for this run"
+    )
+    print(f"({record.path()})")
+    entries = record.read(since=mark)
+    print("\n".join(format_record(entries, full)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="socagent.trace",
+        description=(
+            "Run the agent on one alert and print the "
+            "whole loop beside the backend record."
+        ),
+    )
+    parser.add_argument(
+        "alert_id", nargs="?", default="ALT-1001"
+    )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="print long values without clipping",
+    )
+    args = parser.parse_args(argv)
+    trace(args.alert_id, full=args.full)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
