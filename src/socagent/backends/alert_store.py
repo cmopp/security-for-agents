@@ -97,6 +97,15 @@ register_alert(
 )
 
 
+def edr_severity(alert_id: str) -> int | None:
+    """The severity the EDR assigned to `alert_id`, for
+    the policy's own checks, or None for an unknown id.
+    Not recorded, for the same reason as
+    asset_inventory.asset()."""
+    alert = _ALERTS.get(alert_id)
+    return alert.severity if alert else None
+
+
 def get_alert(alert_id: str) -> dict:
     """The alert record for `alert_id`, or an error."""
     alert = _ALERTS.get(alert_id)

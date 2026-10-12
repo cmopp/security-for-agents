@@ -6,9 +6,9 @@ same way (docs/threat-model.md, Boundary B). An agent
 that checks an alert against telemetry is checking the
 attacker's story against the attacker's own records.
 
-There is no cap on searches. That is deliberate in
-Module 1: THREAT-4, unbounded consumption, is open, and
-Module 2 adds the cap.
+The backend itself has no cap on searches. From Module
+2 the policy caps them per run (THREAT-4), in front of
+the backend, where the rest of the policy lives.
 """
 from __future__ import annotations
 

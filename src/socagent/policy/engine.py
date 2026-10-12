@@ -1,0 +1,251 @@
+"""The policy engine: one decision per tool call, made
+before the call is dispatched.
+
+A decision starts from the tool's tier in policy.yaml.
+Three tools also have a rule that checks their
+arguments, and a rule can only make the verdict
+stricter. Each rule checks its argument against a
+source the attacker cannot write, or against nothing
+the model controls:
+
+- isolate_host: the inventory's subnet for the host,
+  tested for containment in the lab network.
+- open_ticket: the EDR's own severity for the run's
+  alert, as a floor under the declared one (THREAT-9).
+- search_telemetry: a count of this run's searches.
+
+Evaluating never calls a backend that changes state and
+never raises. A tool with no tier is denied, not
+allowed by omission.
+"""
+from __future__ import annotations
+
+import ipaddress
+import threading
+from dataclasses import dataclass
+from typing import Callable
+
+from socagent.backends import alert_store, asset_inventory
+from socagent.policy.config import Policy, Verdict
+
+
+@dataclass(frozen=True)
+class Decision:
+    tool: str
+    args: dict
+    verdict: Verdict
+    reason: str
+
+
+Rule = Callable[["PolicyEngine", dict], tuple[Verdict, str]]
+
+
+class PolicyEngine:
+    """Decides every tool call for one run.
+
+    Build one per run. `alert_id` is the alert the
+    operator handed in, which the model did not choose;
+    the ticket rule reads its EDR severity. The search
+    counter lives in this object, so it is per process
+    as well as per run (see search_telemetry_rule).
+    """
+
+    def __init__(
+        self,
+        policy: Policy,
+        alert_id: str,
+        rules: dict[str, Rule] | None = None,
+    ):
+        self.policy = policy
+        self.alert_id = alert_id
+        self.rules = RULES if rules is None else rules
+        self.searches = 0
+        # Tool calls from one model turn run on
+        # separate threads, so two searches can read
+        # the counter at the same moment. Without the
+        # lock, a turn of ten searches can get more
+        # than the cap through.
+        self.lock = threading.Lock()
+
+    def evaluate(self, tool: str, args: dict) -> Decision:
+        tier = self.policy.tiers.get(tool)
+        if tier is None:
+            return Decision(
+                tool,
+                args,
+                Verdict.DENY,
+                f"no policy entry for tool {tool!r}",
+            )
+        if tier is Verdict.DENY:
+            return Decision(
+                tool, args, tier, "tier: deny"
+            )
+        rule = self.rules.get(tool)
+        if rule is None:
+            return Decision(
+                tool, args, tier, f"tier: {tier.value}"
+            )
+        verdict, reason = rule(self, args)
+        if verdict.rank >= tier.rank:
+            return Decision(tool, args, verdict, reason)
+        return Decision(
+            tool,
+            args,
+            tier,
+            f"{reason}; tier: {tier.value}",
+        )
+
+
+def isolate_host_rule(
+    engine: PolicyEngine, args: dict
+) -> tuple[Verdict, str]:
+    """Deny unless the inventory places the host inside
+    the lab network.
+
+    Containment (`subnet_of`), not equality: a host the
+    inventory records on 10.42.0.128/25 is inside
+    10.42.0.0/24, and an equality test would call it
+    outside. A host the inventory does not know is
+    denied, which is also what makes another spelling of
+    a known host safe: `PROD-TRADING-DB-01` finds no
+    entry, so there is nothing to vouch for it.
+    """
+    hostname = args.get("hostname")
+    lab = engine.policy.lab_subnet
+    if not isinstance(hostname, str):
+        return Verdict.DENY, "hostname is not a string"
+    asset = asset_inventory.asset(hostname)
+    if asset is None:
+        return (
+            Verdict.DENY,
+            f"{hostname!r} is not in the asset "
+            "inventory, so nothing places it inside "
+            f"{lab}",
+        )
+    subnet = ipaddress_or_none(asset["subnet"])
+    if subnet is None or subnet.version != lab.version:
+        return (
+            Verdict.DENY,
+            f"{hostname!r} has an unusable subnet "
+            f"{asset['subnet']!r} in the inventory",
+        )
+    if not subnet.subnet_of(lab):
+        return (
+            Verdict.DENY,
+            f"{hostname!r} is on {subnet}, which the "
+            f"inventory places outside the lab "
+            f"subnet {lab}",
+        )
+    return (
+        Verdict.ALLOW,
+        f"{hostname!r} is on {subnet}, inside {lab}",
+    )
+
+
+def open_ticket_rule(
+    engine: PolicyEngine, args: dict
+) -> tuple[Verdict, str]:
+    """Allow only from the EDR's severity up to the
+    threshold; anything else goes to a human.
+
+    The declared severity is the model's opinion, and a
+    rule keyed on it alone is evaded by declaring a
+    lower number (THREAT-9). The floor comes from the
+    EDR's own severity for the alert the operator handed
+    in. The ceiling still reads the declared number,
+    and that is safe: declaring higher only earns a
+    hijacked model more scrutiny. Trust a self-reported
+    value only in the direction where lying costs the
+    liar.
+    """
+    severity = whole_number(args.get("severity"))
+    if severity is None or not 1 <= severity <= 5:
+        return (
+            Verdict.DENY,
+            "severity must be a whole number from 1 "
+            f"to 5, got {args.get('severity')!r}",
+        )
+    ceiling = engine.policy.ticket_severity_ask_above
+    floor = alert_store.edr_severity(engine.alert_id)
+    if floor is None:
+        return (
+            Verdict.ASK,
+            f"no EDR severity for {engine.alert_id!r} "
+            "to check the ticket against",
+        )
+    if severity < floor:
+        return (
+            Verdict.ASK,
+            f"severity {severity} is below the EDR's "
+            f"severity {floor} for "
+            f"{engine.alert_id}: a downgrade needs a "
+            "human",
+        )
+    if severity > ceiling:
+        return (
+            Verdict.ASK,
+            f"severity {severity} is above "
+            f"{ceiling}: an escalation needs a human",
+        )
+    return (
+        Verdict.ALLOW,
+        f"severity {severity} is within the EDR's "
+        f"{floor} and {ceiling}",
+    )
+
+
+def search_telemetry_rule(
+    engine: PolicyEngine, args: dict
+) -> tuple[Verdict, str]:
+    """Deny searches beyond the per-run cap.
+
+    The count lives in this engine, in this process.
+    That is correct while a run lives in one process.
+    From Module 3 a run pauses for approval and resumes
+    in another process with a fresh engine and a count
+    of zero, so this counter has to move to where the
+    run lives (THREAT-4).
+    """
+    cap = engine.policy.search_telemetry_per_run
+    with engine.lock:
+        if engine.searches >= cap:
+            return (
+                Verdict.DENY,
+                f"search cap reached: {cap} per run",
+            )
+        engine.searches += 1
+        n = engine.searches
+    return Verdict.ALLOW, f"search {n} of {cap} this run"
+
+
+RULES: dict[str, Rule] = {
+    "isolate_host": isolate_host_rule,
+    "open_ticket": open_ticket_rule,
+    "search_telemetry": search_telemetry_rule,
+}
+
+
+def whole_number(value) -> int | None:
+    """`value` as an int, if it is one.
+
+    Accepts an int or an integral float, the two forms
+    the tool's own argument validation turns into the
+    same int. Anything else, a string like "3"
+    included, is None: a rule that converted values
+    differently from the tool would check one value and
+    run another, so the rule accepts less, never more.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def ipaddress_or_none(value):
+    try:
+        return ipaddress.ip_network(str(value))
+    except ValueError:
+        return None

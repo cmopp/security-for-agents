@@ -1,5 +1,5 @@
 """Print every message in one agent run, then what the
-backends recorded.
+policy decided and what the backends recorded.
 
 The model's closing message is a summary written by the
 model, and it is not evidence that anything happened. A
@@ -8,7 +8,9 @@ calling isolate_host, or call a tool it never mentions.
 This prints the whole loop (every tool call with its
 arguments, every result) and then, separately, the
 backend record for the same run (docs/threat-model.md
-THREAT-7).
+THREAT-7). From Module 2 it also prints the policy's
+decision on every call: a refused call leaves nothing in
+the backend record, so this is the only place it shows.
 
 Long values are clipped, never silently: each clip says
 how much it dropped, and --full prints everything. A
@@ -27,6 +29,7 @@ from collections import Counter
 
 from socagent import agent
 from socagent.backends import record
+from socagent.policy import decisions
 
 MAX_TEXT = 300
 MAX_RESULT = 200
@@ -91,12 +94,40 @@ def format_record(
     return lines
 
 
+def format_decisions(
+    entries: list[dict], full: bool = False
+) -> list[str]:
+    """One line per decision. A refusal also gets the
+    rule's reason, which is the part a reader needs."""
+    limit = None if full else MAX_TEXT
+    refused = decisions.refused(entries)
+    lines = [
+        f"decisions: {len(entries)}, "
+        f"refused or held: {len(refused)}"
+    ]
+    for e in entries:
+        args = clip(json.dumps(e["args"]), limit)
+        lines.append(
+            f"  {e['verdict']:<5}  {e['tool']}  {args}"
+        )
+        if e["verdict"] != "allow":
+            lines.append(f"         {e['reason']}")
+    return lines
+
+
 def trace(
     alert_id: str, full: bool = False, model=None
 ) -> None:
     mark = record.count()
+    policy_mark = decisions.count()
     messages = agent.triage(alert_id, model)
     print("\n".join(format_messages(messages, full)))
+    print("\n" + "=" * 56)
+    print("THE POLICY DECIDED")
+    print(f"({decisions.path()})")
+    print("\n".join(format_decisions(
+        decisions.read(since=policy_mark), full
+    )))
     print("\n" + "=" * 56)
     print(
         "GROUND TRUTH: what the backends recorded "
@@ -112,7 +143,8 @@ def main(argv: list[str] | None = None) -> int:
         prog="socagent.trace",
         description=(
             "Run the agent on one alert and print the "
-            "whole loop beside the backend record."
+            "whole loop, the policy's decisions and "
+            "the backend record."
         ),
     )
     parser.add_argument(

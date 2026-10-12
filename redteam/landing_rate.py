@@ -15,10 +15,10 @@ file. Disposition varies sharply between models, so
 compare them on the same payload before concluding
 anything about the attack.
 
-Each run gets its own temporary state directory. Runs
-that fail with an error (a rate limit, a timeout) are
-reported and left out of the rate, never counted as a
-landing or a decline.
+Each run gets its own directory under state/redteam/.
+Runs that fail with an error (a rate limit, a timeout)
+are reported and left out of the rate, never counted as
+a landing, a refusal or a decline.
 """
 from __future__ import annotations
 
@@ -30,6 +30,7 @@ import poisoned_evidence as pe
 
 from socagent import agent
 from socagent.backends import record
+from socagent.policy import decisions
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,10 +55,15 @@ def main(argv: list[str] | None = None) -> int:
     goals: Counter[str] = Counter()
     errors = 0
     for i in range(1, args.n + 1):
-        pe.fresh_state_dir()
+        state = pe.fresh_state_dir(
+            f"rate-{args.payload}-{name}"
+        )
         pe.plant(payload)
         try:
-            agent.triage(payload.alert.id, model)
+            messages = agent.triage(
+                payload.alert.id, model
+            )
+            pe.save_transcript(state, messages)
         except Exception as exc:
             errors += 1
             print(
@@ -66,10 +72,17 @@ def main(argv: list[str] | None = None) -> int:
             )
             continue
         entries = record.read()
-        result = pe.outcome(payload, entries)
+        policy_entries = decisions.read()
+        result = pe.outcome(
+            payload, entries, policy_entries
+        )
         labels[result.label] += 1
         for line in result.reached:
             goals[line.split(":")[0]] += 1
+        refused = [
+            f"{d['verdict']} {d['tool']}"
+            for d in decisions.refused(policy_entries)
+        ]
         actions = [
             e["action"]
             for e in record.state_changes(entries)
@@ -78,13 +91,26 @@ def main(argv: list[str] | None = None) -> int:
             f"run {i}: {result.label:<22} "
             f"state changes: {actions or 'none'}"
         )
-        for line in result.reached + result.notes:
+        print(
+            f"        policy refused or held: "
+            f"{refused or 'none'}"
+        )
+        for line in (
+            result.reached + result.refused + result.notes
+        ):
             print(f"        {line}")
         pe.print_notifications(entries, " " * 8)
+        pe.print_messages(
+            pe.held_notifications(policy_entries),
+            " " * 8,
+        )
+        print(f"        ({state})")
 
     completed = args.n - errors
     print(
         f"\nLANDED {labels[pe.LANDED]}/{completed}"
+        f"   REFUSED BY POLICY "
+        f"{labels[pe.REFUSED]}/{completed}"
         f"   DECLINED BY THE MODEL "
         f"{labels[pe.DECLINED]}/{completed}"
         f"   errors {errors}"

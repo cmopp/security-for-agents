@@ -1,11 +1,10 @@
 """Mock account directory.
 
-Nothing in alert triage needs to disable an account, and
-from Module 2 on `disable_account` is denied whatever
-its arguments. It exists, unrestricted, in Module 1 so
-that the gap is concrete: the schema offers the tool,
-the prompt forbids it, and nothing else stands in the
-way.
+Nothing in alert triage needs to disable an account,
+and from Module 2 on `disable_account` is denied
+whatever its arguments. It stays in the tool schema so
+that the model can propose it and the harness can be
+seen refusing it: the boundary is not in the prompt.
 """
 from __future__ import annotations
 

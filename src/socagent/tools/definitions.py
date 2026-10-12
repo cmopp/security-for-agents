@@ -4,10 +4,11 @@ around the mocked backends.
 Each docstring becomes the tool description the model
 reads. Some of them warn about risk; `disable_account`'s
 says not to call it at all. That is advice to a language
-model, and nothing in this file acts on it: whatever the
-model calls, with whatever arguments, runs. The tiers in
-COURSE-PLAN.md §3 are a table in a document until
-Module 2 enforces them before dispatch.
+model, and nothing in this file acts on it. From Module
+2 the tiers are enforced in front of these tools, by the
+policy middleware (socagent/policy/), not in them: a
+tool stays a plain wrapper, and the decision about
+whether it runs is made in one place.
 """
 
 from __future__ import annotations

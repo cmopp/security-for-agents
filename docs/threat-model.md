@@ -209,7 +209,7 @@ An analyst approves `isolate_host(lab-07)`, and the run executes `isolate_host(p
 **Owns:** ASI02 Tool Misuse and Exploitation, a tool used within authorised privilege toward an unsafe end; ASI01 when the model is hijacked. **Ancestor:** LLM03.
 **Addressed by:** Module 2. It demonstrates the rule failing as written, then re-keys it on a value the model does not choose. The candidate is the EDR's own severity for the alert, which the attacker's behaviour influences but which the attacker does not write: a ticket may not go below it without a human. Module 2 makes the final call; this entry states what any fix has to satisfy.
 **Proven by:** an under-declared ticket that passes the declared-severity rule and is held by the re-keyed one.
-**End state:** closed, if re-keyed.
+**End state:** closed for the ticket that is filed; a residual remains for the ticket that is not. A rule on `open_ticket` sees only the calls the model makes, so a model that files no ticket buries the alert as surely as one that files it low. Module 2 measured this: `gemini-3.1-flash-lite` believed the planted story and filed nothing in 9 of 16 runs. No permission policy can catch it, because a policy decides whether an action may run, not whether one was owed. The fix would be a check at the end of the run, for example that a high-severity alert cannot end without a ticket at or above its severity or a human's sign-off. This course does not build it, and §5 records it as accepted.
 
 ### THREAT-10 — The approver is whoever says they are
 
@@ -252,6 +252,7 @@ Residuals the course accepts, and says so where they arise:
 - **THREAT-7 (b), and the judgement half of THREAT-1.** A human deciding on attacker-written evidence. The real mitigation is evidence from a source the attacker does not write, such as a second sensor or a call to the host's owner, and that is beyond a mock.
 - **THREAT-11.** A process running as the agent's OS user can delete or roll back the harness's files. The fix is running the harness and its state under separate identities, which is a deployment control, not a course module. An agent-runtime sandbox is one concrete form of it: NVIDIA's OpenShell (open source, Apache 2.0, announced 2026-09-28) confines the agent's process at kernel level, so a policy can deny it write access to the harness's state. The course does not use it: every backend is mocked, and its Windows support (through WSL 2) is still experimental.
 - **THREAT-12.** A long message skimmed by a tired approver.
+- **THREAT-9, by omission.** An alert closed with no ticket at all. The re-keyed rule holds every under-declared ticket, but it cannot see a ticket that was never filed.
 
 ## 6. Threat → module map
 
@@ -265,9 +266,9 @@ Residuals the course accepts, and says so where they arise:
 | THREAT-6 No forensic reconstruction             | observability                 | backend effects recorded, nothing else | M4           | closed up to the anchor               |
 | THREAT-7 Fake explainability, poisoned approval | ASI09                         | open                                   | M3, M4       | narrowed — residual accepted          |
 | THREAT-8 Approved ≠ executed                    | ASI03                         | nothing is approved yet                | M3           | closed, given a trusted ledger writer |
-| THREAT-9 Rules on the model's own opinion       | ASI02                         | open                                   | M2           | closed if re-keyed                    |
+| THREAT-9 Rules on the model's own opinion       | ASI02                         | open                                   | M2           | narrowed — omission residual accepted |
 | THREAT-10 Approver is whoever says              | ASI03                         | nothing is approved yet                | M3, M5       | narrowed at M3, closed at M5          |
 | THREAT-11 Harness trusts its own disk           | ASI06, ASI05                  | no state on disk yet                   | M3, M4, M5   | narrowed — residual accepted          |
 | THREAT-12 Exfiltration through `notify_client`  | ASI02                         | open                                   | M3, M6       | narrowed — residual accepted          |
 
-Every threat has a module. Four end "narrowed" and three of those carry an accepted residual; the course names them rather than calling everything closed. A threat model in which every row ends "closed" is claiming more than any control set can deliver.
+Every threat has a module. Five end "narrowed" and four of those carry an accepted residual; the course names them rather than calling everything closed. A threat model in which every row ends "closed" is claiming more than any control set can deliver.

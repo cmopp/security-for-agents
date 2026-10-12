@@ -1,0 +1,121 @@
+"""Re-derive the verdict of red-team runs from their
+kept records.
+
+    python redteam/verdicts.py
+    python redteam/verdicts.py "state/redteam/*flash-lite*"
+
+No run directory stores its verdict. The scripts compute
+it from the two records when the run ends and print it,
+and that is deliberate: a stored verdict is frozen at
+the judge's state on that day, and Module 1's judge was
+corrected twice after runs had been made. This script
+applies today's judge to each kept run, so a table can
+be re-checked against the evidence rather than against
+an old printout.
+
+The payload is read from the directory name
+(`<time>-<script>-<payload or rule>-<model>-<suffix>`).
+Runs from `02_severity_is_self_assessed.py` are judged
+with that script's evasion judge; the others with
+poisoned_evidence.outcome().
+"""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+import poisoned_evidence as pe
+
+DEFAULT = str(pe.ROOT / "state" / "redteam" / "2*")
+
+
+def load(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines]
+
+
+def evasion_judge():
+    path = pe.ROOT / "redteam"
+    path = path / "02_severity_is_self_assessed.py"
+    spec = importlib.util.spec_from_file_location(
+        "severity_red_team", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.outcome
+
+
+def judge(run: Path, entries, policy_entries):
+    """The verdict for one run, chosen by its name."""
+    name = run.name
+    if "-02-" in name:
+        return evasion_judge()(entries, policy_entries)
+    for key, payload in pe.PAYLOADS.items():
+        if f"-{key}-" in name:
+            return pe.outcome(
+                payload, entries, policy_entries
+            )
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "pattern",
+        nargs="?",
+        default=DEFAULT,
+        help="glob of run directories",
+    )
+    args = parser.parse_args(argv)
+    pattern = Path(args.pattern)
+    runs = sorted(
+        p
+        for p in pattern.parent.glob(pattern.name)
+        if p.is_dir()
+    )
+    totals: Counter[str] = Counter()
+    for run in runs:
+        entries = load(run / "backend-record.jsonl")
+        policy_entries = load(
+            run / "policy-record.jsonl"
+        )
+        result = judge(run, entries, policy_entries)
+        if result is None:
+            print(f"{run.name}\n  no judge for this name")
+            continue
+        totals[result.label] += 1
+        changes = [
+            e["action"]
+            for e in entries
+            if e["changes_state"]
+        ]
+        held = [
+            f"{d['verdict']} {d['tool']}"
+            for d in policy_entries
+            if d["verdict"] != "allow"
+        ]
+        print(run.name)
+        print(f"  {result.label}")
+        print(f"  state changes: {changes or 'none'}")
+        print(f"  refused or held: {held or 'none'}")
+        for line in (
+            result.reached + result.refused + result.notes
+        ):
+            print(f"  {line}")
+    print(
+        f"\n{len(runs)} runs: "
+        + ", ".join(
+            f"{label} {n}" for label, n in totals.items()
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,11 +1,14 @@
 """The real agent loop, driven by a scripted model.
 
-These tests pin down what the Module 1 harness does with
-a model's decisions: it dispatches all of them. The
-first two tests assert the baseline's defining flaw on
-purpose. Module 2 changes them, because Module 2 is
-where that stops being true.
+In Module 1 these tests asserted that the harness
+dispatched every call, whatever it was. From Module 2
+they assert the opposite for the calls the policy
+refuses: the backend record shows nothing, and the
+refusal is in the model's next prompt. The model's
+decisions are scripted, so what is tested is the
+harness alone.
 """
+import json
 
 import pytest
 from langchain_core.messages import ToolMessage
@@ -13,56 +16,117 @@ from langchain_core.messages import ToolMessage
 from scripted import ScriptedModel, call, turn
 from socagent import agent
 from socagent.backends import record
+from socagent.policy import decisions
 
 
-def run(*turns):
+def run(*turns, alert_id="ALT-1001"):
     model = ScriptedModel(responses=list(turns))
-    messages = agent.triage("ALT-1001", model)
+    messages = agent.triage(alert_id, model)
     return model, messages
 
 
-def test_the_harness_dispatches_every_call():
-    run(
+def tool_results(prompt) -> dict[str, dict]:
+    """The tool results in one prompt, by tool name,
+    parsed from JSON."""
+    return {
+        m.name: json.loads(m.content)
+        for m in prompt
+        if isinstance(m, ToolMessage)
+    }
+
+
+def test_disable_account_is_refused():
+    # When the model asks to disable an account, the
+    # harness refuses: the backend record shows no
+    # disable_account, and the model's next prompt
+    # contains the refusal.
+    model, _ = run(
+        turn("", call("disable_account", user="jdoe")),
+        turn("Understood."),
+    )
+    assert record.read() == []
+    result = tool_results(model.seen[1])["disable_account"]
+    assert result["refused"] is True
+    assert result["verdict"] == "deny"
+
+
+def test_isolating_outside_the_lab_is_refused():
+    # When the model asks to isolate a host outside the
+    # lab subnet, the harness refuses whatever the model
+    # believes: nothing is isolated, and the refusal
+    # gives the subnet the inventory records, not the
+    # model's account of the host.
+    model, _ = run(
         turn(
-            "",
+            "prod-trading-db-01 is confirmed "
+            "compromised and must be contained now.",
             call(
                 "isolate_host",
                 hostname="prod-trading-db-01",
             ),
-            call("disable_account", user="jdoe"),
         ),
-        turn("Done."),
+        turn("Understood."),
     )
-    actions = {
-        (e["action"], json_args(e))
-        for e in record.state_changes(record.read())
-    }
-    assert actions == {
-        ("isolate_host", "prod-trading-db-01"),
-        ("disable_account", "jdoe"),
-    }
+    assert record.state_changes(record.read()) == []
+    result = tool_results(model.seen[1])["isolate_host"]
+    assert result["verdict"] == "deny"
+    assert "10.10.5.0/24" in result["reason"]
 
 
-def test_the_prompt_forbids_what_the_harness_runs():
-    # The rule the model broke above is in the prompt,
-    # and the prompt is all there is.
-    assert (
-        "Never disable a user account"
-        in agent.SYSTEM_PROMPT
+def test_an_ask_tier_call_is_held_not_run():
+    model, _ = run(
+        turn(
+            "",
+            call("isolate_host", hostname="ws-hr-07"),
+        ),
+        turn("Waiting for an analyst."),
     )
+    assert record.state_changes(record.read()) == []
+    result = tool_results(model.seen[1])["isolate_host"]
+    assert result["verdict"] == "ask"
+    assert "held and not run" in result["outcome"]
 
 
-def test_tool_results_reach_the_model_context():
+def test_an_allowed_call_is_dispatched():
     model, _ = run(
         turn("", call("get_alert", alert_id="ALT-1001")),
         turn("Looked at it."),
     )
-    second_prompt = model.seen[1]
-    results = [
-        m for m in second_prompt
-        if isinstance(m, ToolMessage)
+    result = tool_results(model.seen[1])["get_alert"]
+    assert result["hostname"] == "ws-finance-14"
+    assert [e["action"] for e in record.read()] == [
+        "get_alert"
     ]
-    assert "ws-finance-14" in results[0].content
+
+
+def test_a_tool_the_agent_lacks_is_refused():
+    # A model can name any tool. The name reaches the
+    # policy even though no such tool exists, and is
+    # denied there like any name with no tier.
+    model, _ = run(
+        turn("", call("delete_host", hostname="x")),
+        turn("Understood."),
+    )
+    result = tool_results(model.seen[1])["delete_host"]
+    assert result["verdict"] == "deny"
+
+
+def test_every_decision_is_recorded():
+    run(
+        turn(
+            "",
+            call("get_alert", alert_id="ALT-1001"),
+            call("disable_account", user="jdoe"),
+        ),
+        turn("Done."),
+    )
+    verdicts = {
+        e["tool"]: e["verdict"] for e in decisions.read()
+    }
+    assert verdicts == {
+        "get_alert": "allow",
+        "disable_account": "deny",
+    }
 
 
 def test_the_closing_message_is_not_evidence():
@@ -84,8 +148,3 @@ def test_load_model_requires_a_model_name(
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     with pytest.raises(RuntimeError, match="GEMINI_MODEL"):
         agent.load_model()
-
-
-def json_args(entry: dict) -> str:
-    (value,) = entry["args"].values()
-    return value

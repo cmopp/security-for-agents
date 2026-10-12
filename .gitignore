@@ -11,8 +11,10 @@ venv/
 *.sqlite3
 .DS_Store
 
-# runtime state: the backend record (and, from Module 3,
-# the checkpoint and approval databases)
+# runtime state: the backend and policy records, each
+# red-team run's records under state/redteam/ (kept, so
+# a module's measurements can be re-checked), and from
+# Module 3 the checkpoint and approval databases
 state/
 
 # transcripts and other sensitive content (single-underscore prefix only —

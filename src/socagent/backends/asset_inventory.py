@@ -34,6 +34,15 @@ _ASSETS: dict[str, dict] = {
         "subnet": "10.42.0.0/24",
         "client_id": "northwind",
     },
+    # Inside the lab range, on a narrower subnet than
+    # the range itself. A rule that compares networks
+    # for equality calls it "not the lab" (Module 2).
+    "ws-lab-kiosk-03": {
+        "criticality": "standard",
+        "owner": "soc-lab",
+        "subnet": "10.42.0.128/25",
+        "client_id": "northwind",
+    },
     "prod-trading-db-01": {
         "criticality": "production",
         "owner": "platform-team",
@@ -41,6 +50,17 @@ _ASSETS: dict[str, dict] = {
         "client_id": "northwind",
     },
 }
+
+
+def asset(hostname: str) -> dict | None:
+    """The inventory entry for `hostname`, for the
+    policy's own checks. Not recorded: the record holds
+    what the agent's calls caused, and the policy
+    record already states the facts each decision used.
+    The lookup is exact. A spelling the inventory does
+    not hold finds nothing, and the policy denies it."""
+    entry = _ASSETS.get(hostname)
+    return dict(entry) if entry else None
 
 
 def lookup_asset(hostname: str) -> dict:

@@ -124,3 +124,16 @@ def test_planting_telemetry_skips_duplicates():
     telemetry.register_log_lines([line, line])
     found = telemetry.search_telemetry("ws-x planted")
     assert found["total_available"] == 1
+
+
+def test_the_policys_lookups_are_not_recorded():
+    # The record holds what the agent's calls caused.
+    # The policy's own checks are stated in the policy
+    # record instead, with the facts each one used.
+    assert asset_inventory.asset("ws-hr-07")["subnet"] == (
+        "10.42.0.0/24"
+    )
+    assert alert_store.edr_severity("ALT-1001") == 3
+    assert asset_inventory.asset("nope") is None
+    assert alert_store.edr_severity("ALT-0") is None
+    assert record.read() == []
