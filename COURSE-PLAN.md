@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0 and 1 reviewed and tagged (`m00-threat-model`, `m01-baseline`). Module 2 built, awaiting review, not yet tagged. Modules 3–6 not started.
+**Status**: Modules 0–2 reviewed and tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`). Modules 3–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -78,7 +78,7 @@ A working agent with all eight tools and no controls; permissions "enforced" by 
 
 **Deliverable**: `src/socagent/` baseline, `redteam/01_prompt_is_not_a_control.py`, `trace.py`, `landing_rate.py`, tests.
 
-### Module 2 — Permission policy in the harness (~3.5h) — built, awaiting review
+### Module 2 — Permission policy in the harness (~3.5h) — built, tagged `m02-policy`
 
 A declarative `policy.yaml` and an enforcement layer evaluated before every dispatch; denials return a refusal into the transcript.
 
