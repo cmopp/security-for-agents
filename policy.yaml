@@ -16,8 +16,9 @@
 # ask. Set a tier to deny and the tool is denied whatever
 # its rule thinks.
 #
-# Until Module 3 there is nobody to ask, so an ask-tier
-# call is held: refused, with a reason that says so.
+# An ask-tier call pauses the run until a human decides
+# (Module 3, socagent/approval/). In Module 2 there was
+# nobody to ask, and the call was refused.
 
 tools:
   get_alert: allow
@@ -38,7 +39,14 @@ lab_subnet: 10.42.0.0/24
 # run's alert buries it, and needs a human too.
 ticket_severity_ask_above: 3
 
-# Searches allowed per run. Counted in process memory,
-# which holds while a run lives in one process. Module 3
-# breaks that assumption.
+# Searches allowed per run. Counted in the ledger, so the
+# count survives a pause and a resume in a new process.
+# Module 2 counted in process memory, and lost the count
+# at every resume.
 search_telemetry_per_run: 5
+
+# An approval older than this is refused when the run
+# resumes: it was a judgement about a situation that may
+# have changed. A request still waiting has no expiry
+# yet (COURSE-PLAN.md §5, Module 6).
+approval_ttl_minutes: 30

@@ -6,8 +6,10 @@ inventory belongs to one. The registry is maintained by
 account management, not written by the EDR, so the
 attacker on an endpoint has no write path into it. That
 makes it the source a rule can check `notify_client`'s
-recipient against. Module 6 does exactly that; until
-then, nothing checks the recipient at all.
+recipient against. Module 6 does exactly that. Until
+then, no rule checks the recipient; from Module 3 the
+approval prompt states whether it is registered, and
+the human decides.
 """
 from __future__ import annotations
 
@@ -24,3 +26,16 @@ _CLIENTS: dict[str, dict] = {
 def contact_for(client_id: str) -> dict | None:
     client = _CLIENTS.get(client_id)
     return dict(client) if client else None
+
+
+def client_for_contact(address: str) -> dict | None:
+    """The client whose registered security contact is
+    `address`, or None. The approval prompt uses it to
+    state a fact about a notification's recipient that
+    the model did not write (Module 3). The comparison
+    is exact apart from case and surrounding spaces."""
+    wanted = address.strip().lower()
+    for client in _CLIENTS.values():
+        if client["security_contact"].lower() == wanted:
+            return dict(client)
+    return None

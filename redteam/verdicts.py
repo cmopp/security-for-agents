@@ -13,6 +13,15 @@ applies today's judge to each kept run, so a table can
 be re-checked against the evidence rather than against
 an old printout.
 
+A Module 2 run and a Module 3 run can hold the same
+ask in their policy records, and mean different
+things: held for want of an approver, or sent to one.
+From Module 3 an ask names the approval request it
+opened, so each run keeps the verdict of the module it
+was made under. A run whose ledger still holds an
+undecided request is paused, which is read from the
+`ledger.db` the directory keeps.
+
 The payload is read from the directory name
 (`<time>-<script>-<payload or rule>-<model>-<suffix>`).
 Runs from `02_severity_is_self_assessed.py` are judged
@@ -54,12 +63,15 @@ def evasion_judge():
 def judge(run: Path, entries, policy_entries):
     """The verdict for one run, chosen by its name."""
     name = run.name
+    paused = pe.waiting(run) > 0
     if "-02-" in name:
-        return evasion_judge()(entries, policy_entries)
+        return evasion_judge()(
+            entries, policy_entries, paused
+        )
     for key, payload in pe.PAYLOADS.items():
         if f"-{key}-" in name:
             return pe.outcome(
-                payload, entries, policy_entries
+                payload, entries, policy_entries, paused
             )
     return None
 
@@ -105,7 +117,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  state changes: {changes or 'none'}")
         print(f"  refused or held: {held or 'none'}")
         for line in (
-            result.reached + result.refused + result.notes
+            result.reached
+            + result.approver
+            + result.refused
+            + result.notes
         ):
             print(f"  {line}")
     print(

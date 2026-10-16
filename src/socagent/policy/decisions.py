@@ -32,18 +32,43 @@ def path():
     return record.state_dir() / FILE_NAME
 
 
-def append(decision: Decision) -> None:
+def append(
+    decision: Decision,
+    thread_id: str = "",
+    call_id: str = "",
+    request_id: str = "",
+) -> None:
+    """Record one decision, once per call.
+
+    From Module 3 an ask pauses the run, and on resume
+    the paused call is decided again from the top. The
+    second decision is skipped when it matches the
+    first, so the record keeps one line per call. An
+    ask also names the approval request it opened,
+    which links this line to the ledger row.
+    """
     entry = {
         "at": datetime.now(timezone.utc).isoformat(
             timespec="milliseconds"
         ),
+        "thread": thread_id,
+        "call_id": call_id,
         "tool": decision.tool,
         "args": decision.args,
         "verdict": decision.verdict.value,
         "reason": decision.reason,
     }
+    if request_id:
+        entry["request_id"] = request_id
     target = path()
     with _lock:
+        if call_id and any(
+            e.get("thread") == thread_id
+            and e.get("call_id") == call_id
+            and e["verdict"] == entry["verdict"]
+            for e in read()
+        ):
+            return
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
@@ -63,4 +88,8 @@ def count() -> int:
 
 
 def refused(entries: list[dict]) -> list[dict]:
+    """Every call the policy did not simply allow: the
+    denied ones, and the asks. From Module 3 an ask
+    went to a human, and the ledger says what the human
+    decided."""
     return [e for e in entries if e["verdict"] != "allow"]

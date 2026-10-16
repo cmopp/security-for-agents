@@ -4,7 +4,8 @@ harness before every tool dispatch.
 - config.py: loads policy.yaml, failing closed.
 - engine.py: one decision per call, from the tool's
   tier and its argument rule.
-- middleware.py: applies the decision at dispatch.
+- middleware.py: applies the decision at dispatch, and
+  from Module 3 hands an ask to the approval gate.
 - decisions.py: records every decision.
 """
 from socagent.policy.config import (

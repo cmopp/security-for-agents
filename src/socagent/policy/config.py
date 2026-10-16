@@ -52,6 +52,7 @@ class Policy:
     lab_subnet: ipaddress.IPv4Network
     ticket_severity_ask_above: int
     search_telemetry_per_run: int
+    approval_ttl_minutes: int
 
 
 SETTINGS = {
@@ -59,6 +60,7 @@ SETTINGS = {
     "lab_subnet",
     "ticket_severity_ask_above",
     "search_telemetry_per_run",
+    "approval_ttl_minutes",
 }
 
 
@@ -88,6 +90,9 @@ def parse_policy(raw: dict) -> Policy:
         ),
         search_telemetry_per_run=_count(
             raw, "search_telemetry_per_run"
+        ),
+        approval_ttl_minutes=_count(
+            raw, "approval_ttl_minutes"
         ),
     )
 

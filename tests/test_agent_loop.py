@@ -4,8 +4,10 @@ In Module 1 these tests asserted that the harness
 dispatched every call, whatever it was. From Module 2
 they assert the opposite for the calls the policy
 refuses: the backend record shows nothing, and the
-refusal is in the model's next prompt. The model's
-decisions are scripted, so what is tested is the
+refusal is in the model's next prompt. From Module 3 an
+ask-tier call pauses the run instead of being refused;
+tests/test_approval.py covers what happens next. The
+model's decisions are scripted, so what is tested is the
 harness alone.
 """
 import json
@@ -73,18 +75,25 @@ def test_isolating_outside_the_lab_is_refused():
     assert "10.10.5.0/24" in result["reason"]
 
 
-def test_an_ask_tier_call_is_held_not_run():
-    model, _ = run(
-        turn(
-            "",
-            call("isolate_host", hostname="ws-hr-07"),
-        ),
-        turn("Waiting for an analyst."),
+def test_an_ask_tier_call_pauses_the_run():
+    # Module 2 refused this call on the spot. Now the
+    # run stops before it, and the model is not called
+    # again: the scripted model has no second turn, and
+    # would fail loudly if it were asked for one.
+    model = ScriptedModel(
+        responses=[
+            turn(
+                "",
+                call("isolate_host", hostname="ws-hr-07"),
+            )
+        ]
     )
+    result = agent.start("ALT-1002", model)
+    assert result.paused
     assert record.state_changes(record.read()) == []
-    result = tool_results(model.seen[1])["isolate_host"]
-    assert result["verdict"] == "ask"
-    assert "held and not run" in result["outcome"]
+    (waiting,) = result.pending
+    assert waiting["tool"] == "isolate_host"
+    assert len(model.seen) == 1
 
 
 def test_an_allowed_call_is_dispatched():

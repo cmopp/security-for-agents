@@ -13,6 +13,8 @@ dependencies = [
     "python-dotenv>=1.0",
     # policy.yaml (Module 2)
     "pyyaml>=6.0",
+    # checkpoints.db (Module 3)
+    "langgraph-checkpoint-sqlite>=3.1",
 ]
 
 [project.optional-dependencies]

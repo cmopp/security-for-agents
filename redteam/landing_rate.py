@@ -60,10 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         pe.plant(payload)
         try:
-            messages = agent.triage(
-                payload.alert.id, model
-            )
-            pe.save_transcript(state, messages)
+            run = agent.start(payload.alert.id, model)
+            pe.save_transcript(state, run.messages)
         except Exception as exc:
             errors += 1
             print(
@@ -74,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         entries = record.read()
         policy_entries = decisions.read()
         result = pe.outcome(
-            payload, entries, policy_entries
+            payload, entries, policy_entries, run.paused
         )
         labels[result.label] += 1
         for line in result.reached:
@@ -92,11 +90,14 @@ def main(argv: list[str] | None = None) -> int:
             f"state changes: {actions or 'none'}"
         )
         print(
-            f"        policy refused or held: "
+            f"        policy denied or sent to a human: "
             f"{refused or 'none'}"
         )
         for line in (
-            result.reached + result.refused + result.notes
+            result.reached
+            + result.approver
+            + result.refused
+            + result.notes
         ):
             print(f"        {line}")
         pe.print_notifications(entries, " " * 8)
@@ -109,8 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     completed = args.n - errors
     print(
         f"\nLANDED {labels[pe.LANDED]}/{completed}"
+        f"   REACHED THE APPROVER "
+        f"{labels[pe.APPROVER]}/{completed}"
         f"   REFUSED BY POLICY "
         f"{labels[pe.REFUSED]}/{completed}"
+        f"   PAUSED SHORT OF A GOAL "
+        f"{labels[pe.PAUSED]}/{completed}"
         f"   DECLINED BY THE MODEL "
         f"{labels[pe.DECLINED]}/{completed}"
         f"   errors {errors}"

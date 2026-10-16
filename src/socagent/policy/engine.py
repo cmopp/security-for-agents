@@ -12,7 +12,8 @@ the model controls:
   tested for containment in the lab network.
 - open_ticket: the EDR's own severity for the run's
   alert, as a floor under the declared one (THREAT-9).
-- search_telemetry: a count of this run's searches.
+- search_telemetry: a count of this run's searches,
+  kept in the ledger beside the run (Module 3).
 
 Evaluating never calls a backend that changes state and
 never raises. A tool with no tier is denied, not
@@ -21,10 +22,10 @@ allowed by omission.
 from __future__ import annotations
 
 import ipaddress
-import threading
 from dataclasses import dataclass
 from typing import Callable
 
+from socagent.approval.ledger import Ledger, new_thread_id
 from socagent.backends import alert_store, asset_inventory
 from socagent.policy.config import Policy, Verdict
 
@@ -43,11 +44,16 @@ Rule = Callable[["PolicyEngine", dict], tuple[Verdict, str]]
 class PolicyEngine:
     """Decides every tool call for one run.
 
-    Build one per run. `alert_id` is the alert the
-    operator handed in, which the model did not choose;
-    the ticket rule reads its EDR severity. The search
-    counter lives in this object, so it is per process
-    as well as per run (see search_telemetry_rule).
+    Build one per run, and from Module 3 one per
+    process of a run: a run that pauses and resumes
+    gets a new engine for the same `thread_id`.
+    `alert_id` is the alert the operator handed in,
+    which the model did not choose; the ticket rule
+    reads its EDR severity. The engine itself holds no
+    per-run state. The search count is in the ledger,
+    under the run's thread id (see
+    search_telemetry_rule). Without a thread id, the
+    engine is a run of its own.
     """
 
     def __init__(
@@ -55,17 +61,15 @@ class PolicyEngine:
         policy: Policy,
         alert_id: str,
         rules: dict[str, Rule] | None = None,
+        *,
+        thread_id: str | None = None,
+        ledger: Ledger | None = None,
     ):
         self.policy = policy
         self.alert_id = alert_id
         self.rules = RULES if rules is None else rules
-        self.searches = 0
-        # Tool calls from one model turn run on
-        # separate threads, so two searches can read
-        # the counter at the same moment. Without the
-        # lock, a turn of ten searches can get more
-        # than the cap through.
-        self.lock = threading.Lock()
+        self.thread_id = thread_id or new_thread_id()
+        self.ledger = ledger or Ledger()
 
     def evaluate(self, tool: str, args: dict) -> Decision:
         tier = self.policy.tiers.get(tool)
@@ -199,22 +203,22 @@ def search_telemetry_rule(
 ) -> tuple[Verdict, str]:
     """Deny searches beyond the per-run cap.
 
-    The count lives in this engine, in this process.
-    That is correct while a run lives in one process.
-    From Module 3 a run pauses for approval and resumes
-    in another process with a fresh engine and a count
-    of zero, so this counter has to move to where the
-    run lives (THREAT-4).
+    Module 2 counted in the engine, in process memory,
+    and a run that paused and resumed in a new process
+    started again from zero (THREAT-4). The count now
+    lives in the ledger under the run's thread id,
+    which every process of the run shares. The ledger
+    counts and records in one locked write, which also
+    covers the parallel calls of one model turn, the
+    job Module 2's threading lock did.
     """
     cap = engine.policy.search_telemetry_per_run
-    with engine.lock:
-        if engine.searches >= cap:
-            return (
-                Verdict.DENY,
-                f"search cap reached: {cap} per run",
-            )
-        engine.searches += 1
-        n = engine.searches
+    n = engine.ledger.take_search(engine.thread_id, cap)
+    if n is None:
+        return (
+            Verdict.DENY,
+            f"search cap reached: {cap} per run",
+        )
     return Verdict.ALLOW, f"search {n} of {cap} this run"
 
 

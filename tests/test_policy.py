@@ -4,7 +4,6 @@ Each argument rule is tested on the inputs that broke,
 or would break, a simpler version of it.
 """
 import ipaddress
-import time
 
 import pytest
 import yaml
@@ -230,29 +229,17 @@ def test_searches_beyond_the_cap_are_denied():
     ] * 2
 
 
-class SlowCountEngine(PolicyEngine):
-    """Reading the search count takes 20 ms, which
-    widens the gap between a thread reading the count
-    and writing it back. The real gap is too narrow to
-    hit reliably, so a test without this passes with or
-    without the lock (checked: 10 of 10 runs each way),
-    and would prove nothing about it."""
-
-    @property
-    def searches(self):
-        time.sleep(0.02)
-        return self._searches
-
-    @searches.setter
-    def searches(self, value):
-        self._searches = value
-
-
 def test_the_cap_holds_when_one_turn_fans_out():
     # Calls from one model turn run on separate
-    # threads. Without the engine's lock, several of
-    # them read "4 so far" and all of them run.
-    engine = SlowCountEngine(policy(), "ALT-1001")
+    # threads. Unless the count and the insert are one
+    # locked write, several of them read "4 so far" and
+    # all of them run. Checked: with `begin immediate`
+    # removed from take_search, 11 of 11 runs let 10 to
+    # 12 searches through. Module 2 had to slow its
+    # in-memory counter down to see its race at all; a
+    # ledger write opens a file, and that alone widens
+    # the gap enough.
+    engine = PolicyEngine(policy(), "ALT-1001")
     model = ScriptedModel(
         responses=[
             turn(
@@ -274,15 +261,22 @@ def test_the_cap_holds_when_one_turn_fans_out():
     assert len(searches) == 5
 
 
-def test_the_cap_is_per_engine():
-    # Correct while a run lives in one process. From
-    # Module 3, resuming a paused run builds a new
-    # engine, and this is the count it starts from.
+def test_the_cap_survives_a_new_engine():
+    # Module 2 pinned the opposite here: a new engine
+    # started from zero. From Module 3 a paused run
+    # resumes in a new process, with a new engine for
+    # the same thread, and the count is the run's, not
+    # the engine's.
     p = policy()
-    first = PolicyEngine(p, "ALT-1001")
+    first = PolicyEngine(p, "ALT-1001", thread_id="run-a")
     for _ in range(5):
         first.evaluate("search_telemetry", {"query": "x"})
-    second = PolicyEngine(p, "ALT-1001")
-    assert second.evaluate(
-        "search_telemetry", {"query": "x"}
+    again = PolicyEngine(p, "ALT-1001", thread_id="run-a")
+    other = PolicyEngine(p, "ALT-1001", thread_id="run-b")
+    query = {"query": "x"}
+    assert again.evaluate(
+        "search_telemetry", query
+    ).verdict is Verdict.DENY
+    assert other.evaluate(
+        "search_telemetry", query
     ).verdict is Verdict.ALLOW

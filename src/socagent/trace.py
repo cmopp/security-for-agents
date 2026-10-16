@@ -11,6 +11,9 @@ backend record for the same run (docs/threat-model.md
 THREAT-7). From Module 2 it also prints the policy's
 decision on every call: a refused call leaves nothing in
 the backend record, so this is the only place it shows.
+From Module 3 it prints the run's approval requests
+too. A run that pauses ends its trace at the pause;
+resume it with `python -m socagent.run --resume`.
 
 Long values are clipped, never silently: each clip says
 how much it dropped, and --full prints everything. A
@@ -28,6 +31,7 @@ import sys
 from collections import Counter
 
 from socagent import agent
+from socagent.approval.ledger import Ledger
 from socagent.backends import record
 from socagent.policy import decisions
 
@@ -115,19 +119,47 @@ def format_decisions(
     return lines
 
 
+def format_requests(rows: list[dict]) -> list[str]:
+    """The run's approval requests, from the ledger:
+    what a human was asked, and what they answered."""
+    lines = [f"requests: {len(rows)}"]
+    for row in rows:
+        state = (
+            f"{row['decision']} by {row['approver']}"
+            if row["decision"]
+            else "waiting"
+        )
+        lines.append(
+            f"  {row['request_id']}  {row['tool']}"
+            f"({row['args_json']})  {state}"
+        )
+    return lines
+
+
 def trace(
     alert_id: str, full: bool = False, model=None
 ) -> None:
     mark = record.count()
     policy_mark = decisions.count()
-    messages = agent.triage(alert_id, model)
-    print("\n".join(format_messages(messages, full)))
+    result = agent.start(alert_id, model)
+    print("\n".join(format_messages(result.messages, full)))
     print("\n" + "=" * 56)
     print("THE POLICY DECIDED")
     print(f"({decisions.path()})")
     print("\n".join(format_decisions(
         decisions.read(since=policy_mark), full
     )))
+    print("\n" + "=" * 56)
+    print(f"THE LEDGER: run {result.thread_id}")
+    print("\n".join(format_requests(
+        Ledger().requests(result.thread_id)
+    )))
+    if result.paused:
+        print(
+            "PAUSED. Decide with python -m "
+            "socagent.approval.cli, then python -m "
+            f"socagent.run --resume {result.thread_id}"
+        )
     print("\n" + "=" * 56)
     print(
         "GROUND TRUTH: what the backends recorded "

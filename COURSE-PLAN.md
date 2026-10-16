@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0–2 reviewed and tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`). Modules 3–6 not started.
+**Status**: Modules 0–2 reviewed and tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`). Module 3 built, awaiting review. Modules 4–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -52,7 +52,7 @@ These apply from the first commit. Each one exists because v1 was missing it.
 - **Pinned dependencies.** `requirements-lock.txt` ships with Module 1. Install into the venv with the venv's own `python -m pip`, never a bare `pip`, which silently installs into the global Python.
 - **Ground truth from the backends.** Every mocked backend appends its effects to a persistent, append-only file. Runs span processes from Module 3 on, and Module 4 reconciles against this record, so it cannot live in process memory. A red-team decides whether it landed by reading that record, never the model's account of itself.
 - **Every control is proven by an attack** that lands against the previous tag and bounces off this one. Red-team scripts report the outcome they actually observed: *landed*, *refused by policy*, or *reached the approver*. None of them is a "miss".
-- **Red-team and test runs use temporary state**, never the real `checkpoints.db`/`approvals.db`.
+- **Red-team and test runs use temporary state**, never the real `checkpoints.db`/`ledger.db`.
 - **Integration tests run without a model.** A scripted-model harness (`FakeMessagesListChatModel`, with `bind_tools` returning self) drives the real agent loop, including real `interrupt()` pauses from Module 3 on.
 - **Code is wrapped at 60 characters** from the first commit (global convention).
 - **Numbers in the teaching text match the code.** When the text says "N checks", the code has N. v1's Module 3 text said six and the code had seven.
@@ -89,13 +89,13 @@ A declarative `policy.yaml` and an enforcement layer evaluated before every disp
 
 **Deliverable**: `policy.yaml`, `src/socagent/policy/`, tests, a red-team for the severity rule; `redteam/01` re-run unmodified and refused.
 
-### Module 3 — Human approval that actually holds (~4h)
+### Module 3 — Human approval that actually holds (~4h) — built, awaiting review
 
 `interrupt()` before every ask-tier call, a SQLite checkpointer, and a separate approver CLI.
 
 - **Binding recomputed from the displayed arguments.** The gate derives the binding from the same arguments the approver was shown, not from a stored hash column (THREAT-8 b).
 - **Parallel gated calls.** When one model turn emits several ask-tier calls, each pending interrupt is listed and answered on its own, and resume maps every `interrupt.id`. In v1 this raised "multiple pending interrupts".
-- **Segregation of duties, honestly scoped.** Identities are normalised before comparison, the operator who started the run is recorded and refused as its approver, and the Module 3 text is explicit about how far this reaches. It holds against the *model*, which acts only through tools, and no tool writes the approval ledger. It does not hold against a *process running as the agent's OS user*, such as malware, or the agent's own process after a checkpoint exploit (THREAT-11). That process can open `approvals.db` and write "approved by alice" directly, because SQLite trusts whoever can open the file and the approver is only text in a column. Module 5 closes the gap: the approver authenticates to the broker, which signs with a key the agent's account cannot read (THREAT-10).
+- **Segregation of duties, honestly scoped.** Identities are normalised before comparison, the operator who started the run is recorded and refused as its approver, and the Module 3 text is explicit about how far this reaches. It holds against the *model*, which acts only through tools, and no tool writes the approval ledger. It does not hold against a *process running as the agent's OS user*, such as malware, or the agent's own process after a checkpoint exploit (THREAT-11). That process can open the approval ledger (`ledger.db`) and write "approved by alice" directly, because SQLite trusts whoever can open the file and the approver is only text in a column. Module 5 closes the gap: the approver authenticates to the broker, which signs with a key the agent's account cannot read (THREAT-10).
 - **The approval prompt leads with trusted facts** (inventory criticality and owner) before the model's rationale (THREAT-7 a).
 - **Hardened checkpoint serializer.** The setting that matters is `allowed_msgpack_modules`, whose default of `True` rebuilds any type. `LC_REVIVER` governs only the legacy `lc:1` path. Keep v1's `test_checkpoint_serde.py` tripwire, which asserts both the stock behaviour and the hardened refusal against the locked versions.
 - **Per-run state moves** from process memory to durable state, so the telemetry cap survives a resume (THREAT-4).
@@ -176,6 +176,18 @@ Confirmed 2026-09-07 for v1 and carried into v2 unchanged.
 
 Added 2026-09-24: **rebuild from Module 0** rather than repair v1 (§1).
 
-## 8. Possible follow-up course
+## 8. Possible follow-up courses
 
 Noted 2026-09-28, not scheduled. A second course could take this agent into a real deployment environment, running it inside an OpenShell sandbox so the deployment controls this course names but does not build (THREAT-11's separate identities, network egress, credential injection) become working code. Worth revisiting once OpenShell's Windows support through WSL 2 is no longer experimental.
+
+**The same controls on another agent framework.** Noted 2026-10-14, at Carlos's request; not scheduled. The controls in this course are framework-neutral, but Module 3 showed how much of their implementation follows from how LangGraph pauses a run. Another framework will differ exactly there, so the follow-up is a comparison first, and possibly a port of Modules 2–3 (and later modules, once built) to one alternative.
+
+The questions to answer for each candidate, all of which LangGraph answered in a specific way in Module 3:
+
+- **How a pause is represented.** LangGraph re-runs the paused task from its first line, and `interrupt()` returns the answer on the second pass, so everything before it must be idempotent. Other designs snapshot state explicitly, or replay an event history deterministically (durable-execution engines), and each puts the idempotency burden somewhere else.
+- **Granularity.** In LangGraph each parallel tool call is its own task with its own interrupt, a bare resume of several fails, and a partial resume works. How does the alternative represent several gated calls from one model turn?
+- **What is persisted, and how it is read back.** LangGraph's checkpoint serializer rebuilds Python objects and had to be hardened (THREAT-11). Does the alternative revive objects, and from what format?
+- **The resume channel.** Can the value a run resumes with carry authority, or only a name, as Module 3 requires?
+- **Where the policy hook sits.** Module 2 needed a hook that sees every tool call, unknown tool names included, before dispatch, and that fails closed on the async path.
+
+Candidates to evaluate when this is picked up, with current documentation rather than memory: another agent SDK with built-in tool approval, and a durable-execution engine driving the agent loop. The acceptance criteria already exist: the gate's seven checks, the `redteam/03` matrix and the assertions of the scripted-model tests describe behaviour, not LangGraph, and a port passes when it reproduces them. The scripted model itself is a LangChain fake, so the test harness is part of what gets ported.
