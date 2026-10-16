@@ -17,4 +17,4 @@ Start at [modules/00-threat-model/README.md](modules/00-threat-model/README.md).
 
 ## Status
 
-Modules 0, 1 and 2 are built and tagged, and Module 3 is built and awaiting review. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Module 3 adds a dependency, so reinstall from `requirements-lock.txt` when you reach it. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.
+Modules 0 to 3 are built and tagged. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Module 3 adds a dependency, so reinstall from `requirements-lock.txt` when you reach it. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.

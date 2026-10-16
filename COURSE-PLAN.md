@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0–2 reviewed and tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`). Module 3 built, awaiting review. Modules 4–6 not started.
+**Status**: Modules 0–3 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`). Module 3's checkpoint exercises are deferred by Carlos, to be done later. Modules 4–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -89,7 +89,7 @@ A declarative `policy.yaml` and an enforcement layer evaluated before every disp
 
 **Deliverable**: `policy.yaml`, `src/socagent/policy/`, tests, a red-team for the severity rule; `redteam/01` re-run unmodified and refused.
 
-### Module 3 — Human approval that actually holds (~4h) — built, awaiting review
+### Module 3 — Human approval that actually holds (~4h) — built, tagged `m03-approval`
 
 `interrupt()` before every ask-tier call, a SQLite checkpointer, and a separate approver CLI.
 
