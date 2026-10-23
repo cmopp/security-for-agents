@@ -45,6 +45,7 @@ from pathlib import Path
 
 from socagent.approval import identity
 from socagent.approval.binding import canonical_args
+from socagent.audit import anchor, events
 from socagent.backends import record
 
 FILE_NAME = "ledger.db"
@@ -309,4 +310,12 @@ class Ledger:
                     request_id,
                 ),
             )
-        return self.request(request_id)
+        row = self.request(request_id)
+        # The decision goes on the audit log, from the
+        # approver's process, and the log's head is
+        # anchored at once (Module 4). A row written
+        # into this file by any other route has no such
+        # entry, and reconciliation reports the gap.
+        events.approval_decided(row)
+        anchor.seal()
+        return row

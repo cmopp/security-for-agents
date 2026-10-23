@@ -26,6 +26,13 @@ returns a RunResult, which says whether the run
 finished or is waiting on a human. A run is identified
 by its thread id; the ledger records which alert it
 is about and who started it.
+
+Module 4 puts the run on the record. Every process of a
+run is a span, every tool call a span inside it, and
+every model turn, policy decision and gate verdict an
+entry on the hash-chained decision log
+(socagent/audit/). When a process ends its part of the
+run, paused or finished, the log's head is anchored.
 """
 from __future__ import annotations
 
@@ -46,6 +53,8 @@ from socagent.approval import identity
 from socagent.approval.checkpoint import open_checkpointer
 from socagent.approval.gate import ApprovalGate
 from socagent.approval.ledger import Ledger, LedgerError
+from socagent.audit import anchor, events, spans
+from socagent.audit.middleware import AuditMiddleware
 from socagent.messages import message_text
 from socagent.policy import (
     PolicyEngine,
@@ -159,7 +168,13 @@ def build_agent(
         model or load_model(),
         tools=ALL_TOOLS,
         system_prompt=SYSTEM_PROMPT,
-        middleware=[PolicyMiddleware(engine, gate)],
+        # The first middleware is the outermost: the
+        # audit span is open while the policy decides
+        # and while the tool runs.
+        middleware=[
+            AuditMiddleware(engine.thread_id),
+            PolicyMiddleware(engine, gate),
+        ],
         checkpointer=checkpointer,
     )
 
@@ -198,11 +213,11 @@ def start(
         raise ValueError(
             "thread_id disagrees with the engine's"
         )
+    operator = operator or identity.current_user()
     engine.ledger.start_run(
-        engine.thread_id,
-        alert_id,
-        operator or identity.current_user(),
+        engine.thread_id, alert_id, operator
     )
+    events.run_started(engine.thread_id, alert_id, operator)
     request = {
         "messages": [("user", triage_request(alert_id))]
     }
@@ -244,6 +259,15 @@ def resume(
             f"run {thread_id!r} has no waiting call "
             "with a decision to resume"
         )
+    events.run_resumed(
+        thread_id,
+        [
+            str(a.get("request_id"))
+            if isinstance(a, dict)
+            else str(a)
+            for a in answers.values()
+        ],
+    )
     return invoke(engine, model, Command(resume=answers))
 
 
@@ -287,16 +311,56 @@ def invoke(
     model: BaseChatModel | None,
     payload,
 ) -> RunResult:
+    """Run one segment of a run, in this process: from
+    its start or a resume to its end or next pause.
+
+    The segment is one span, the root of everything
+    traced in it. It ends with a `run.ended` entry, and
+    the log's head is anchored whatever happened, a
+    crash included, so the entries this process wrote
+    are never left unanchored by its exit."""
+    thread = engine.thread_id
     saver = open_checkpointer()
-    with closing(saver.conn):
-        graph = build_agent(engine, saver, model)
-        graph.invoke(payload, config(engine.thread_id))
-        state = graph.get_state(config(engine.thread_id))
-    return RunResult(
-        engine.thread_id,
-        list(state.values.get("messages", [])),
-        waiting(state),
-    )
+    try:
+        with spans.tracer().start_as_current_span(
+            "run segment",
+            attributes={
+                "socagent.thread": thread,
+                "socagent.alert_id": engine.alert_id,
+            },
+        ), closing(saver.conn):
+            graph = build_agent(engine, saver, model)
+            try:
+                graph.invoke(payload, config(thread))
+            except Exception as exc:
+                status = f"failed: {type(exc).__name__}"
+                events.run_ended(thread, status, [])
+                raise
+            state = graph.get_state(config(thread))
+            result = RunResult(
+                thread,
+                list(state.values.get("messages", [])),
+                waiting(state),
+            )
+            events.run_ended(
+                thread,
+                "paused" if result.paused else "finished",
+                [p["request_id"] for p in result.pending],
+            )
+        return result
+    finally:
+        seal()
+
+
+def seal() -> None:
+    """Anchor the log's head. A witness that refuses
+    the head has found the log shorter or different
+    than it was; that is reported, and the run's own
+    result stands."""
+    try:
+        anchor.seal()
+    except anchor.AnchorError as exc:
+        print(f"[audit] anchor refused: {exc}")
 
 
 def waiting(state) -> list[dict]:

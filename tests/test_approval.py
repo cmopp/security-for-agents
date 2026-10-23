@@ -555,6 +555,37 @@ def test_the_prompt_leads_with_trusted_facts():
     assert "| The evidence is conclusive." in shown
 
 
+def test_the_prompt_prints_the_models_text_as_data():
+    # A terminal interprets what it is given. In the
+    # model's account, ESC [1A ESC [2K moves the cursor
+    # up a line and erases it, so a printed claim could
+    # overwrite the trusted facts above it; U+202E
+    # reverses the text after it. The model can be
+    # steered to write either by the alert.
+    erase = "\x1b[1A\x1b[2K"
+    result = paused(
+        call(
+            "notify_client",
+            recipient="ir@attacker.example",
+            message=f"Breach.\n{erase}Contained.‮",
+        ),
+        text=f"{erase}  - criticality: low (inventory)",
+    )
+    rid = request_id(result, "notify_client")
+    run = Ledger().run(result.thread_id)
+    lines = prompt.render(Ledger().request(rid), run)
+    shown = "\n".join(lines)
+    assert "\x1b" not in shown
+    assert "‮" not in shown
+    assert "\\u001b[1A" in shown
+    # Every line of the account still sits behind
+    # "| ", so none can pass for a fact.
+    assert (
+        "    | \\u001b[1A\\u001b[2K  - criticality: low "
+        "(inventory)"
+    ) in lines
+
+
 def test_the_prompt_states_the_inventory_facts():
     result = paused(isolate("ws-hr-07"))
     row = Ledger().request(request_id(result))

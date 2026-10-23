@@ -18,7 +18,15 @@ account of what it did is a claim (THREAT-7). A system
 that performed an action is the witness to it. This
 record is only as trustworthy as the file it lives in,
 and anything running as the same OS user can edit it
-(THREAT-11). Module 4 deals with that.
+(THREAT-11).
+
+From Module 4 an entry also carries the trace context
+of the call that caused it (`trace`), the way a real
+backend logs the `traceparent` header of each request.
+The backend still knows nothing about runs; the spans
+tie a trace context to a run and a call
+(socagent/audit/spans.py). An effect with no trace
+context came from outside the harness.
 """
 from __future__ import annotations
 
@@ -26,6 +34,8 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+from opentelemetry import trace
 
 STATE_DIR_ENV = "SOCAGENT_STATE_DIR"
 FILE_NAME = "backend-record.jsonl"
@@ -66,6 +76,12 @@ def append(
         "result": result,
         "changes_state": changes_state,
     }
+    context = trace.get_current_span().get_span_context()
+    if context.is_valid:
+        entry["trace"] = {
+            "trace_id": f"{context.trace_id:032x}",
+            "span_id": f"{context.span_id:016x}",
+        }
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as f:

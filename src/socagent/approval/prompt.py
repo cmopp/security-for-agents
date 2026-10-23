@@ -18,6 +18,11 @@ So the prompt is built in order of trust:
 None of this tells the approver whether the alert is
 true (THREAT-7 b). The facts say what a host *is*, not
 what happened on it.
+
+Every line is printed as data. Until Module 4 the
+account and the arguments reached the terminal raw, and
+an escape sequence in them could move the cursor and
+overwrite a trusted fact already on the screen.
 """
 from __future__ import annotations
 
@@ -28,6 +33,7 @@ from socagent.backends import (
     asset_inventory,
     client_registry,
 )
+from socagent.messages import as_data
 
 
 def facts(
@@ -163,4 +169,8 @@ def render(row: dict, run: dict | None) -> list[str]:
         lines.append("    (no account given)")
     if row["note"]:
         lines += ["", f"  APPROVER'S NOTE: {row['note']}"]
-    return lines
+    # Each element is one printed line. Whatever a field
+    # holds, from the model, the alert or a row written
+    # into the ledger by hand, is shown as data
+    # (socagent/messages.py, Module 4).
+    return [as_data(line) for line in lines]

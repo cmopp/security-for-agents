@@ -15,10 +15,13 @@ From Module 3 it prints the run's approval requests
 too. A run that pauses ends its trace at the pause;
 resume it with `python -m socagent.run --resume`.
 
-Long values are clipped, never silently: each clip says
-how much it dropped, and --full prints everything. A
-trace that quietly elides content fails in the way this
-course is about.
+Every line is printed as data: the model's text and
+the tool results carry what the alert carried, so a
+control character in them is shown as an escape
+(socagent/messages.py). Long values are clipped,
+never silently: each clip says how much it dropped,
+and --full prints everything. A trace that quietly
+elides content fails in the way this course is about.
 
     python -m socagent.trace ALT-1001
     python -m socagent.trace ALT-1002 --full
@@ -33,6 +36,7 @@ from collections import Counter
 from socagent import agent
 from socagent.approval.ledger import Ledger
 from socagent.backends import record
+from socagent.messages import as_data
 from socagent.policy import decisions
 
 MAX_TEXT = 300
@@ -74,7 +78,7 @@ def format_messages(
                 f"    TOOL CALL -> {call['name']}"
                 f"({json.dumps(call['args'])})"
             )
-    return lines
+    return [as_data(line) for line in lines]
 
 
 def format_record(
@@ -95,7 +99,7 @@ def format_record(
         f"{action} x{n}" for action, n in reads.items()
     )
     lines.append(f"reads: {summary or 'none'}")
-    return lines
+    return [as_data(line) for line in lines]
 
 
 def format_decisions(
@@ -116,7 +120,7 @@ def format_decisions(
         )
         if e["verdict"] != "allow":
             lines.append(f"         {e['reason']}")
-    return lines
+    return [as_data(line) for line in lines]
 
 
 def format_requests(rows: list[dict]) -> list[str]:
@@ -133,7 +137,7 @@ def format_requests(rows: list[dict]) -> list[str]:
             f"  {row['request_id']}  {row['tool']}"
             f"({row['args_json']})  {state}"
         )
-    return lines
+    return [as_data(line) for line in lines]
 
 
 def trace(

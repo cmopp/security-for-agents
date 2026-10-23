@@ -20,7 +20,10 @@ From Module 3 an ask names the approval request it
 opened, so each run keeps the verdict of the module it
 was made under. A run whose ledger still holds an
 undecided request is paused, which is read from the
-`ledger.db` the directory keeps.
+`ledger.db` the directory keeps. From Module 4 the
+policy's decisions are entries on the run's
+`audit-log.jsonl`; runs kept from Modules 2 and 3 hold
+them in `policy-record.jsonl`, and both are read.
 
 The payload is read from the directory name
 (`<time>-<script>-<payload or rule>-<model>-<suffix>`).
@@ -47,6 +50,21 @@ def load(path: Path) -> list[dict]:
         return []
     lines = path.read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines]
+
+
+def policy_entries(run: Path) -> list[dict]:
+    """The policy's decisions in a kept run. From
+    Module 4 they are entries on the decision log;
+    runs kept from Modules 2 and 3 hold them in
+    policy-record.jsonl."""
+    audit_log = run / "audit-log.jsonl"
+    if audit_log.exists():
+        return [
+            e
+            for e in load(audit_log)
+            if e.get("kind") == "policy.decision"
+        ]
+    return load(run / "policy-record.jsonl")
 
 
 def evasion_judge():
@@ -94,10 +112,8 @@ def main(argv: list[str] | None = None) -> int:
     totals: Counter[str] = Counter()
     for run in runs:
         entries = load(run / "backend-record.jsonl")
-        policy_entries = load(
-            run / "policy-record.jsonl"
-        )
-        result = judge(run, entries, policy_entries)
+        decisions = policy_entries(run)
+        result = judge(run, entries, decisions)
         if result is None:
             print(f"{run.name}\n  no judge for this name")
             continue
@@ -109,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
         ]
         held = [
             f"{d['verdict']} {d['tool']}"
-            for d in policy_entries
+            for d in decisions
             if d["verdict"] != "allow"
         ]
         print(run.name)

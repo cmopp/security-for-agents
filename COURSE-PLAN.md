@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0–3 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`). Module 3's checkpoint exercises are deferred by Carlos, to be done later. Modules 4–6 not started.
+**Status**: Modules 0–4 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`). The checkpoint exercises of Modules 3 and 4 are deferred by Carlos, to be done after a first pass through the course. Modules 5–6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -19,7 +19,7 @@ From the course's definition in the [README](README.md):
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | A workflow with realistic complexity                                              | Module 1: a SOC alert triage-and-containment agent, mocked backends                                          |
 | Agent activity securely bound                                                     | Modules 2, 6: declarative per-tool policy; caps, egress allowlist, kill switch                               |
-| Completely auditable                                                              | Module 4: anchored hash-chained decision log, OpenTelemetry, replay                                          |
+| Completely auditable                                                              | Module 4: anchored hash-chained decision log, OpenTelemetry, replay (a run's history rebuilt from the records, `whodunnit --run`) |
 | Clearly defined agent permissions                                                 | Module 2: `policy.yaml`, allow / ask / deny, argument-scoped where the argument is checkable                 |
 | Human-approved tasks                                                              | Module 3: `interrupt()`, durable checkpoints, approval bound to exact arguments, approver ≠ agent ≠ operator |
 | Agent identity                                                                    | Module 5: market survey + a working local token broker                                                       |
@@ -105,13 +105,17 @@ A declarative `policy.yaml` and an enforcement layer evaluated before every disp
 
 **Deliverable**: `src/socagent/approval/`, `run.py`, `redteam/03_argument_swap.py`, a forged-ledger-row test, `modules/03-human-approval/README.md`.
 
-### Module 4 — Audit that answers "why" (~3h)
+### Module 4 — Audit that answers "why" (~3h) — built, tagged `m04-audit`
 
 An append-only, hash-chained decision log reconciled against OpenTelemetry spans; `whodunnit.py`; a sample audit report.
 
-- A bare hash chain does not stop its own writer, so the chain head is anchored outside the agent process's write reach.
-- The log is parsed as data, never revived into objects.
+- A bare hash chain does not stop its own writer, so the chain head is anchored outside the agent process's write reach. As built, the anchor is a witness file that only appends, published after every run segment and every human decision. In the mock the agent's OS user can write it, and `redteam/04` reports the rewrite of log and witness as LANDED; the separation is a deployment control.
+- The log is parsed as data, never revived into objects. It is also printed as data: control characters in the model's text are escaped in every report.
 - Model narration is logged labelled as a *claim*, beside the backend effect record.
+- The backend record carries each effect's trace context, and the spans tie it to a run and a call. That closes Module 3's open point: a run's effects can be found across processes.
+- The policy record becomes `policy.decision` entries on the log; `redteam/verdicts.py` still reads kept Module 2–3 runs.
+
+**Deliverable**: `src/socagent/audit/`, `redteam/04_rewrite_history.py`, `tests/test_audit.py`, `modules/04-audit-trail/README.md` and `sample-audit-report.md`.
 
 ### Module 5 — Agent identity (~2.5h)
 
@@ -179,6 +183,8 @@ Added 2026-09-24: **rebuild from Module 0** rather than repair v1 (§1).
 ## 8. Possible follow-up courses
 
 Noted 2026-09-28, not scheduled. A second course could take this agent into a real deployment environment, running it inside an OpenShell sandbox so the deployment controls this course names but does not build (THREAT-11's separate identities, network egress, credential injection) become working code. Worth revisiting once OpenShell's Windows support through WSL 2 is no longer experimental.
+
+Added 2026-10-17, from the Module 4 review. The audit trail belongs in that course too: the witness as write-once storage and the span collector, each run under an identity the agent's account cannot act as, with `redteam/04` rerun unchanged against them. Today three of its rewrites land and one cross-check attack goes unnoticed, all because every file is writable by the agent's OS user. That is where those cells should change. Simulating it inside this course, in a Docker container or a WSL distribution on the same laptop, was considered and set aside: the user who runs the agent there also controls Docker or WSL (`docker exec`, `wsl -u root`), so the witness would be no harder to rewrite. A red-team that "bounced" would bounce only because the script chose not to use the access it has, which is the kind of result §4 forbids. The separation is real only when the agent runs under an account that cannot administer the witness, which is the deployment this follow-up is about.
 
 **The same controls on another agent framework.** Noted 2026-10-14, at Carlos's request; not scheduled. The controls in this course are framework-neutral, but Module 3 showed how much of their implementation follows from how LangGraph pauses a run. Another framework will differ exactly there, so the follow-up is a comparison first, and possibly a port of Modules 2–3 (and later modules, once built) to one alternative.
 

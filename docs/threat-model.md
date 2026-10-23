@@ -176,6 +176,7 @@ Nothing records what the model considered, what it tried and was refused, who ap
 - A hash chain detects edits by someone who does not control the writer. The writer can rewrite the whole chain, so the chain head is anchored somewhere the agent's process cannot write.
 - The log is parsed as data and never revived into objects (THREAT-11).
 - The model's narration is logged, labelled as the model's *claim*, next to the backend's record, and never in its place.
+**Proven by:** `redteam/04`, seven rewrites of a finished run's log against a plain file, a bare chain and the anchored chain, and four attacks on reconciliation. Three rewrites land on the anchored chain too, all of them made possible by a witness the agent's OS user can write; that is "the strength of the anchor" in this course.
 **End state:** closed, up to the strength of the anchor.
 
 ### THREAT-7 — Fake explainability, and approval on poisoned evidence

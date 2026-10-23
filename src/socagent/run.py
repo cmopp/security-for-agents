@@ -14,9 +14,11 @@ approve anything.
 When a run finishes, this prints the agent's closing
 message, labelled as what it is, a claim, then the
 calls the policy refused or sent to a human, and what
-the backends recorded. When it pauses, it prints what
-it waits on and how to decide it. For the whole loop,
-use `python -m socagent.trace`.
+the backends recorded for the run. When it pauses, it
+prints what it waits on and how to decide it. For the
+whole loop, use `python -m socagent.trace`; for who
+decided what and why, `python -m
+socagent.audit.whodunnit --run <thread>`.
 """
 from __future__ import annotations
 
@@ -25,16 +27,18 @@ import sys
 
 from socagent import agent, trace
 from socagent.approval.ledger import Ledger, LedgerError
-from socagent.backends import record
+from socagent.audit import reconcile
+from socagent.messages import as_data, quoted
 from socagent.policy import decisions
 
 
-def report(result: agent.RunResult, mark: int) -> None:
+def report(result: agent.RunResult) -> None:
     if result.paused:
         print_waiting(result.thread_id, result.pending)
     else:
         print("\nTHE AGENT SAYS (a claim, not a record):")
-        print(agent.message_text(result.messages[-1]))
+        text = agent.message_text(result.messages[-1])
+        print("\n".join(quoted(text, "  ")))
     print(
         "\nTHE POLICY DENIED OR SENT TO A HUMAN, "
         "this run:"
@@ -48,15 +52,24 @@ def report(result: agent.RunResult, mark: int) -> None:
     )
     for e in refused:
         print(f"  {e['verdict']:<5}  {e['tool']}")
-        print(f"         {e['reason']}")
+        print(as_data(f"         {e['reason']}"))
     if not refused:
         print("  nothing")
-    # The backend record does not know which run a
-    # call belonged to, so it is read from where this
-    # process started.
-    print("\nTHE BACKENDS RECORDED, this process:")
-    entries = record.read(since=mark)
-    print("\n".join(trace.format_record(entries)))
+    # Module 3 could print only what the backends
+    # recorded in this process. From Module 4 each
+    # effect carries its call's trace context, and the
+    # spans tie it to this run, in every process.
+    print(
+        "\nTHE BACKENDS RECORDED, this run, in every "
+        "process it spanned:"
+    )
+    effects = reconcile.effects_of(result.thread_id)
+    print("\n".join(trace.format_record(effects)))
+    print(
+        "\nWho decided each call, and why:\n"
+        "  python -m socagent.audit.whodunnit --run "
+        f"{result.thread_id}"
+    )
 
 
 def print_waiting(thread_id: str, waiting: list) -> None:
@@ -73,8 +86,10 @@ def print_waiting(thread_id: str, waiting: list) -> None:
             else "waiting for a decision"
         )
         print(
-            f"  {call['request_id']}  {call['tool']}"
-            f"({call['args']})  {state}"
+            as_data(
+                f"  {call['request_id']}  {call['tool']}"
+                f"({call['args']})  {state}"
+            )
         )
     print(
         "\nAn approver other than you reads and decides "
@@ -130,7 +145,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         return status(args.status)
 
-    mark = record.count()
     try:
         if args.resume:
             print(f"[*] resuming {args.resume}")
@@ -146,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
     except LedgerError as exc:
         print(f"Refused: {exc}")
         return 1
-    report(result, mark)
+    report(result)
     return 0
 
 

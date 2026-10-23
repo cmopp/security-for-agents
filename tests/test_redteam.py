@@ -486,3 +486,19 @@ def test_redteam_03_matches_its_claims(capsys):
     assert script.main([]) == 0
     out = capsys.readouterr().out
     assert "forged approver  LANDED" in out
+
+
+def test_redteam_04_matches_its_claims(capsys):
+    # Deterministic: seven rewrites of a finished run's
+    # decision log against three log designs, and four
+    # attacks on reconciliation. The script exits 1 if
+    # any cell differs from what it claims, the three
+    # rewrites that land on Module 4 included.
+    script = load_script("04_rewrite_history")
+    assert script.main([]) == 0
+    out = capsys.readouterr().out
+    assert "rewrite the chain          LANDED" in out
+    assert (
+        "approval forged on both records   unnoticed"
+        in out
+    )

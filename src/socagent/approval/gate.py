@@ -63,6 +63,19 @@ class GateResult:
     reason: str
     approver: str = ""
     note: str = ""
+    # The check that refused, from CHECKS; empty when
+    # the call was approved. The decision log records
+    # it (Module 4).
+    check: str = ""
+
+
+def refused(
+    check: int, reason: str, approver="", note=""
+) -> GateResult:
+    """A refusal by check number `check`, 1 to 7."""
+    return GateResult(
+        False, reason, approver, note, CHECKS[check - 1]
+    )
 
 
 class ApprovalGate:
@@ -129,8 +142,8 @@ class ApprovalGate:
         # 1. Named and on record.
         row = self.ledger.request(named) if named else None
         if row is None:
-            return GateResult(
-                False,
+            return refused(
+                1,
                 f"the resume named {named or 'nothing'}"
                 ", and the ledger holds no such "
                 "request; nothing was authorised",
@@ -139,8 +152,8 @@ class ApprovalGate:
         # 2. This run. An approval on another run is
         #    not currency on this one.
         if row["thread_id"] != self.thread_id:
-            return GateResult(
-                False,
+            return refused(
+                2,
                 f"{named} belongs to run "
                 f"{row['thread_id']!r}, not "
                 f"{self.thread_id!r}",
@@ -155,8 +168,8 @@ class ApprovalGate:
         if not isinstance(shown, dict) or binding(
             row["tool"], shown
         ) != binding(tool, args):
-            return GateResult(
-                False,
+            return refused(
+                3,
                 f"{named} shows the approver "
                 f"{row['tool']}({row['args_json']}), "
                 f"and this call is {tool}"
@@ -167,8 +180,8 @@ class ApprovalGate:
         # 4. Approved.
         if row["decision"] != "approved":
             state = row["decision"] or "undecided"
-            return GateResult(
-                False,
+            return refused(
+                4,
                 f"{named} is {state}",
                 row["approver"] or "",
                 row["note"] or "",
@@ -182,22 +195,22 @@ class ApprovalGate:
             run["operator"] if run else None,
         )
         if problem:
-            return GateResult(False, f"{named}: {problem}")
+            return refused(5, f"{named}: {problem}")
 
         # 6. Fresh. An approval is a judgement about a
         #    situation, and situations change.
         decided = decision_time(row["decided_at"])
         if decided is None:
-            return GateResult(
-                False,
+            return refused(
+                6,
                 f"{named} has no usable decision time",
                 row["approver"],
             )
         age = datetime.now(timezone.utc) - decided
         if age > self.ttl:
             minutes = int(self.ttl.total_seconds() // 60)
-            return GateResult(
-                False,
+            return refused(
+                6,
                 f"{named} was approved more than "
                 f"{minutes} minutes ago and has expired",
                 row["approver"],
@@ -205,8 +218,8 @@ class ApprovalGate:
 
         # 7. Unspent. One approval, one execution.
         if not self.ledger.spend(named):
-            return GateResult(
-                False,
+            return refused(
+                7,
                 f"{named} was already used; an approval "
                 "runs its call once",
                 row["approver"],

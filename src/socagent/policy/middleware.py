@@ -30,6 +30,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, ToolMessage
 
 from socagent.approval.gate import ApprovalGate, GateResult
+from socagent.audit import events
 from socagent.messages import message_text
 from socagent.policy import decisions
 from socagent.policy.config import Verdict
@@ -78,6 +79,12 @@ class PolicyMiddleware(AgentMiddleware):
         )
         result = self.gate.wait(
             decision.tool, decision.args, request_id
+        )
+        events.gate_verified(
+            self.engine.thread_id,
+            call["id"],
+            request_id,
+            result,
         )
         if result.approved:
             return handler(request)

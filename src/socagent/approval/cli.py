@@ -31,6 +31,7 @@ import sys
 
 from socagent.approval import identity, prompt
 from socagent.approval.ledger import Ledger, LedgerError
+from socagent.messages import as_data
 
 
 def show_request(ledger: Ledger, row: dict) -> None:
@@ -49,12 +50,16 @@ def cmd_list(ledger: Ledger, args) -> int:
         return 0
     for row in rows:
         print(
-            f"{row['request_id']}  {row['tool']}"
-            f"({row['args_json']})"
+            as_data(
+                f"{row['request_id']}  {row['tool']}"
+                f"({row['args_json']})"
+            )
         )
         print(
-            f"    run {row['thread_id']}, "
-            f"{prompt.status(row)}"
+            as_data(
+                f"    run {row['thread_id']}, "
+                f"{prompt.status(row)}"
+            )
         )
     print(
         "\nRead one in full before deciding: "
