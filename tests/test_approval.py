@@ -1,13 +1,19 @@
 """Human approval, through real interrupt() pauses.
 
 Every test here runs the real agent loop with a
-scripted model, pauses it at the gate, writes a
-decision into the ledger, and resumes it from the
-checkpoint with a new engine, a new gate, a new
-checkpointer connection and a new model. One test does
-all three steps in separate processes. The first
-version of this course never ran interrupt() in its
-tests; its gate was tested by calling verify() by hand.
+scripted model, pauses it at the gate, records a
+decision, and resumes it from the checkpoint with a
+new client, a new gate, a new checkpointer connection
+and a new model. One test does all three steps in
+separate processes. The first version of this course
+never ran interrupt() in its tests; its gate was
+tested by calling verify() by hand.
+
+From Module 5 a decision is signed by its approver
+(`approve()` below signs as alice, with her key), and
+the gate's checks run in the broker. A row written
+into the ledger by any other route carries no valid
+signature, and check 5 refuses it.
 """
 import json
 import os
@@ -29,10 +35,12 @@ from socagent.approval.checkpoint import (
     default_path,
     open_checkpointer,
 )
+from socagent.approval.binding import binding
 from socagent.approval.ledger import Ledger, LedgerError
 from socagent.backends import record
-from socagent.policy import PolicyEngine, decisions
-from socagent.policy import load_policy
+from socagent.identity import keys, tokens
+from socagent.identity.client import connect, decide_as
+from socagent.policy import decisions, load_policy
 
 OPERATOR = "carlos"
 APPROVER = "alice"
@@ -72,7 +80,48 @@ def request_id(result, tool="isolate_host"):
 
 
 def approve(rid, approver=APPROVER, note=""):
-    return Ledger().decide(rid, "approved", approver, note)
+    """What `cli approve --approver alice` does: sign
+    the decision with alice's key, and submit it."""
+    return decide_as(approver, rid, "approved", note)
+
+
+def deny(rid, approver=APPROVER, note=""):
+    return decide_as(approver, rid, "denied", note)
+
+
+def signed_by(
+    signer, rid, decision="approved", bound=None
+):
+    """A decision signed with `signer`'s own key, as
+    only `signer` can make it. `bound` defaults to the
+    binding of the call the request shows."""
+    row = Ledger().request(rid)
+    if bound is None:
+        bound = binding(
+            row["tool"], json.loads(row["args_json"])
+        )
+    return tokens.sign_decision(
+        keys.private_key(signer),
+        signer,
+        rid,
+        bound,
+        decision,
+    )
+
+
+def write_decision(rid, approver, signature=None):
+    """Write a decision straight into the ledger, past
+    the broker, as anything that can open the file
+    can."""
+    edit_ledger(
+        "update approvals set decision = 'approved', "
+        "approver = ?, decided_at = ?, signature = ? "
+        "where request_id = ?",
+        approver,
+        datetime.now(timezone.utc).isoformat(),
+        signature,
+        rid,
+    )
 
 
 def changes():
@@ -169,9 +218,7 @@ def test_a_paused_run_resumes_in_another_process():
 def test_a_denial_reaches_the_model_with_the_note():
     result = paused(isolate())
     rid = request_id(result)
-    Ledger().decide(
-        rid, "denied", APPROVER, "wrong host"
-    )
+    deny(rid, note="wrong host")
     after, model = resume(result)
     assert changes() == []
     answer = told(model)["isolate_host"]
@@ -220,9 +267,7 @@ def test_parallel_gated_calls_are_answered_one_by_one():
     (waiting,) = after.pending
     assert waiting["tool"] == "block_hash"
     assert agent.pending(result.thread_id) == [waiting]
-    Ledger().decide(
-        waiting["request_id"], "denied", APPROVER
-    )
+    deny(waiting["request_id"])
     final, model = resume(after)
     assert not final.paused
     assert told(model)["block_hash"]["refused"] is True
@@ -237,15 +282,13 @@ def test_a_bare_resume_of_two_calls_is_refused():
         isolate(),
         call("block_hash", sha256="ab" * 32),
     )
-    engine = PolicyEngine(
-        load_policy(),
-        "ALT-1002",
-        thread_id=result.thread_id,
-    )
     saver = open_checkpointer()
     with closing(saver.conn):
         graph = agent.build_agent(
-            engine, saver, ScriptedModel(responses=[])
+            connect(),
+            result.thread_id,
+            saver,
+            ScriptedModel(responses=[]),
         )
         with pytest.raises(
             RuntimeError, match="multiple pending"
@@ -256,12 +299,14 @@ def test_a_bare_resume_of_two_calls_is_refused():
             )
 
 
-# The gate's seven checks, in order
+# The gate's eight checks, in order
 
 
-def test_the_gate_has_seven_checks():
-    # modules/03-human-approval/README.md says seven.
-    assert len(CHECKS) == 7
+def test_the_gate_has_eight_checks():
+    # modules/05-agent-identity/README.md says eight:
+    # Module 3's seven, and the signature.
+    assert len(CHECKS) == 8
+    assert CHECKS[4] == "signed by its approver"
 
 
 def test_1_a_resume_must_name_a_request_on_record():
@@ -366,6 +411,93 @@ def test_4_an_undecided_request_does_not_authorise():
     )
 
 
+# 5. Signed by its approver (Module 5)
+
+
+def test_5_a_forged_approver_is_refused():
+    # Module 3 pinned this as its limit: anything that
+    # could open the ledger wrote "approved by alice",
+    # and the isolation ran. The row is the same; the
+    # gate now asks for alice's signature.
+    result = paused(isolate())
+    write_decision(request_id(result), "alice")
+    _, model = resume(result)
+    assert changes() == []
+    assert "with no signature" in (
+        told(model)["isolate_host"]["approval"]
+    )
+
+
+@pytest.mark.parametrize(
+    "forgery, refusal",
+    [
+        # bob signs, and the row names alice.
+        ("bob signs for alice", "in its approver"),
+        # alice's real signature on another request,
+        # copied onto this one.
+        ("a signature from another request", "request"),
+        # alice signed a different call.
+        ("a signature over another call", "call"),
+        # a key the attacker made, claiming to be alice.
+        ("the attacker's own key", "does not verify"),
+    ],
+)
+def test_5_a_signature_must_match_its_row(
+    forgery, refusal
+):
+    result = paused(isolate())
+    rid = request_id(result)
+    if forgery == "bob signs for alice":
+        signature = signed_by("bob", rid)
+    elif forgery == "a signature from another request":
+        other = paused(isolate("ws-finance-14"))
+        signature = signed_by("alice", request_id(other))
+    elif forgery == "a signature over another call":
+        signature = signed_by(
+            "alice",
+            rid,
+            bound=binding(
+                "isolate_host",
+                {"hostname": "ws-finance-14"},
+            ),
+        )
+    else:
+        signature = tokens.sign_decision(
+            keys.generate(),
+            "alice",
+            rid,
+            binding(
+                "isolate_host", {"hostname": "ws-hr-07"}
+            ),
+            "approved",
+        )
+    write_decision(rid, "alice", signature)
+    _, model = resume(result)
+    assert changes() == []
+    assert refusal in (
+        told(model)["isolate_host"]["approval"]
+    )
+
+
+def test_5_only_a_registered_human_can_sign():
+    # The agent's key is registered too, as an agent.
+    # A decision signed with it is refused before any
+    # row is written.
+    result = paused(isolate())
+    with pytest.raises(Exception, match="not a human"):
+        decide_as(
+            "agent:socagent",
+            request_id(result),
+            "approved",
+        )
+    assert Ledger().request(request_id(result))[
+        "decision"
+    ] is None
+
+
+# 6. A separate person
+
+
 @pytest.mark.parametrize(
     "approver",
     [
@@ -379,29 +511,36 @@ def test_4_an_undecided_request_does_not_authorise():
         "",
     ],
 )
-def test_5_the_operator_and_the_agent_cannot_approve(
+def test_6_the_ledger_refuses_operator_and_agent(
     approver,
 ):
-    # The CLI's decide() refuses each of these at once.
+    # The ledger's own decide() refuses each of these
+    # at once, whatever route called it.
     result = paused(isolate())
     with pytest.raises(LedgerError):
-        approve(request_id(result), approver)
+        Ledger().decide(
+            request_id(result), "approved", approver
+        )
 
 
-def test_5_the_gate_rechecks_a_self_approval():
-    # The gate does not trust that decide() wrote the
-    # row: an approval by the operator, written
-    # straight into the ledger, is refused at resume.
+def test_6_the_broker_refuses_a_self_approval():
+    # carlos holds his own key and signs: the signature
+    # is good, and he started the run.
+    result = paused(isolate())
+    with pytest.raises(
+        Exception, match="may not approve their own run"
+    ):
+        decide_as("carlos", request_id(result), "approved")
+
+
+def test_6_the_gate_rechecks_a_self_approval():
+    # The gate does not trust that the broker wrote the
+    # row. carlos signs his own approval and writes it
+    # straight into the ledger: the signature is his
+    # and it verifies, and check 6 refuses it.
     result = paused(isolate())
     rid = request_id(result)
-    edit_ledger(
-        "update approvals set decision = 'approved', "
-        "approver = ?, decided_at = ? "
-        "where request_id = ?",
-        "Carlos",
-        datetime.now(timezone.utc).isoformat(),
-        rid,
-    )
+    write_decision(rid, "carlos", signed_by("carlos", rid))
     _, model = resume(result)
     assert changes() == []
     assert "may not approve their own run" in (
@@ -409,20 +548,31 @@ def test_5_the_gate_rechecks_a_self_approval():
     )
 
 
-def test_6_an_old_approval_has_expired():
+# 7. Fresh
+
+
+def test_7_an_old_approval_has_expired(monkeypatch):
+    # Freshness is read from the signed time, which
+    # only the approver's key can set. Module 3 read
+    # `decided_at`, a column anyone with the file could
+    # move forward.
     result = paused(isolate())
     rid = request_id(result)
-    approve(rid)
     ttl = load_policy().approval_ttl_minutes
-    old = datetime.now(timezone.utc) - timedelta(
+    then = datetime.now(timezone.utc) - timedelta(
         minutes=ttl + 1
     )
-    edit_ledger(
-        "update approvals set decided_at = ? "
-        "where request_id = ?",
-        old.isoformat(timespec="seconds"),
-        rid,
-    )
+    # alice's genuine decision, signed long ago; the
+    # row's `decided_at` says now.
+    # A scoped context: monkeypatch.undo() would also
+    # undo conftest's state-dir redirect, and the rest
+    # of the test would run against ./state.
+    with monkeypatch.context() as m:
+        m.setattr(
+            tokens.time, "time", lambda: then.timestamp()
+        )
+        signature = signed_by("alice", rid)
+    write_decision(rid, "alice", signature)
     _, model = resume(result)
     assert changes() == []
     assert "has expired" in (
@@ -430,7 +580,10 @@ def test_6_an_old_approval_has_expired():
     )
 
 
-def test_7_a_replayed_checkpoint_cannot_spend_twice():
+# 8. Unspent
+
+
+def test_8_a_replayed_checkpoint_cannot_spend_twice():
     # Copy the paused run's checkpoint after approval,
     # resume the original, then put the copy back and
     # resume again. The checkpoint replays perfectly;
@@ -458,28 +611,6 @@ def test_7_a_replayed_checkpoint_cannot_spend_twice():
     assert "already used" in (
         told(model)["isolate_host"]["approval"]
     )
-
-
-def test_a_forged_approver_is_accepted():
-    # The limit of this module, pinned so that it
-    # stays visible (THREAT-10). Anything running as
-    # the agent's OS user can write "approved by alice"
-    # into the ledger, and the gate has no way to tell
-    # it from alice's own decision: the approver is a
-    # name in a column. Module 5 turns this test
-    # around, with an approver who authenticates.
-    result = paused(isolate())
-    edit_ledger(
-        "update approvals set decision = 'approved', "
-        "approver = 'alice', decided_at = ? "
-        "where request_id = ?",
-        datetime.now(timezone.utc).isoformat(),
-        request_id(result),
-    )
-    resume(result)
-    assert changes() == [
-        ("isolate_host", {"hostname": "ws-hr-07"})
-    ]
 
 
 # Per-run state across a pause (THREAT-4)

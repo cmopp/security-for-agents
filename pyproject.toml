@@ -17,6 +17,11 @@ dependencies = [
     "langgraph-checkpoint-sqlite>=3.1",
     # spans beside the decision log (Module 4)
     "opentelemetry-sdk>=1.45",
+    # signed tokens and decisions (Module 5); EdDSA
+    # needs `cryptography`, already a dependency of
+    # the Gemini client
+    "pyjwt>=2.10",
+    "cryptography>=44",
 ]
 
 [project.optional-dependencies]

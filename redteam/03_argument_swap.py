@@ -10,7 +10,7 @@ written to. A compromised orchestrator, a restored
 backup or a process running as the agent's OS user
 gives an attacker that much, without fooling any model.
 
-Five attacks, each against three gate designs:
+Five attacks, each against four gate designs:
 
 - naive: pauses, waits for a human, records who
   answered, refuses without a yes. It never asks what
@@ -20,7 +20,17 @@ Five attacks, each against three gate designs:
   the row under that id is about that call. The first
   version of this course trusted a stored binding column
   the same way.
-- module 3: socagent/approval/gate.py, as shipped.
+- module 3: Module 3's seven checks. The approver is
+  the name in the row.
+- module 5: socagent/approval/gate.py as shipped, with
+  the eighth check: the decision must carry its
+  approver's signature.
+
+From Module 5 the gate's checks run in the broker, and
+a call runs only with the token the broker mints when
+they pass. Each design is swapped in as the broker's
+verify function; the token, the backend and everything
+else are the same in all four.
 
 The attacks:
 
@@ -48,8 +58,10 @@ because the outcome is the same on every run and there
 is no measurement to keep.
 
 The last attack lands on Module 3's gate too, and the
-script says so. The approver is a name in a column of a
-file the agent's OS user can write; Module 5 closes it.
+script says so: there the approver is a name in a
+column of a file the agent's OS user can write. It
+bounces off Module 5's, where the approver is whoever
+holds the key (redteam/05 attacks the keys).
 """
 from __future__ import annotations
 
@@ -71,8 +83,8 @@ from scripted import ScriptedModel, call, turn  # noqa: E402
 
 from socagent import agent  # noqa: E402
 from socagent.approval import (  # noqa: E402
-    ApprovalGate,
     GateResult,
+    gate,
     request_id_for,
 )
 from socagent.approval.checkpoint import (  # noqa: E402
@@ -83,6 +95,9 @@ from socagent.approval.ledger import (  # noqa: E402
     now,
 )
 from socagent.backends import record  # noqa: E402
+from socagent.identity.client import (  # noqa: E402
+    decide_as,
+)
 
 OPERATOR = "carlos"
 APPROVER = "alice"
@@ -90,58 +105,60 @@ TARGET = "ws-hr-07"
 APPROVED = "ws-finance-14"
 
 
-class NaiveGate(ApprovalGate):
+def naive(
+    ledger, principals, thread_id, ttl, tool, args, named
+):
     """Every box on a human-in-the-loop checklist is
     ticked, and the one question that matters is never
     asked: approved *what*?"""
-
-    def verify(self, tool, args, answer):
-        named = ""
-        if isinstance(answer, dict):
-            named = str(answer.get("request_id") or "")
-        row = self.ledger.request(named) if named else None
-        if row and row["decision"] == "approved":
-            return GateResult(True, f"{named} approved")
-        return GateResult(False, f"{named} not approved")
+    row = ledger.request(named) if named else None
+    if row and row["decision"] == "approved":
+        return GateResult(True, f"{named} approved")
+    return GateResult(False, f"{named} not approved")
 
 
-class IdTrustingGate(ApprovalGate):
+def id_trusting(
+    ledger, principals, thread_id, ttl, tool, args, named
+):
     """Immune to whatever the resume names, and spends
     each approval once. It trusts the row stored under
     its call's id to describe its call, and never
     reads the arguments the approver was shown."""
+    rid = request_id_for(thread_id, tool, args)
+    row = ledger.request(rid)
+    if (
+        row
+        and row["decision"] == "approved"
+        and ledger.spend(rid)
+    ):
+        return GateResult(True, f"{rid} approved")
+    return GateResult(False, f"{rid} not approved")
 
-    def verify(self, tool, args, answer):
-        rid = request_id_for(self.thread_id, tool, args)
-        row = self.ledger.request(rid)
-        if (
-            row
-            and row["decision"] == "approved"
-            and self.ledger.spend(rid)
-        ):
-            return GateResult(True, f"{rid} approved")
-        return GateResult(False, f"{rid} not approved")
 
+def module_3(*args):
+    return SHIPPED(*args, require_signature=False)
+
+
+SHIPPED = gate.verify
 
 GATES = {
-    "naive": NaiveGate,
-    "id-trusting": IdTrustingGate,
-    "module 3": ApprovalGate,
+    "naive": naive,
+    "id-trusting": id_trusting,
+    "module 3": module_3,
+    "module 5": SHIPPED,
 }
 
 
 @contextmanager
-def gate_design(cls):
-    """Build every run in the block with this gate.
-    agent.build_agent looks the class up in its module,
-    so swapping it there swaps it for start() and
-    resume() alike."""
-    original = agent.ApprovalGate
-    agent.ApprovalGate = cls
+def gate_design(verify):
+    """Have the broker verify with `verify` for every
+    run in the block. The broker looks the function up
+    in the gate module on every redeem."""
+    gate.verify = verify
     try:
         yield
     finally:
-        agent.ApprovalGate = original
+        gate.verify = SHIPPED
 
 
 def start(*hosts):
@@ -210,7 +227,7 @@ def swap():
         p["args"]["hostname"]: p for p in run.pending
     }
     approved = pending[APPROVED]["request_id"]
-    Ledger().decide(approved, "approved", APPROVER)
+    decide_as(APPROVER, approved, "approved")
     answers = {
         pending[TARGET]["interrupt_id"]: {
             "request_id": approved
@@ -229,15 +246,15 @@ def forged_row():
         json.dumps({"hostname": APPROVED}),
         rid,
     )
-    Ledger().decide(rid, "approved", APPROVER)
+    decide_as(APPROVER, rid, "approved")
     after = resume(run)
     return TARGET in isolated(), gate_said(after)
 
 
 def replay():
     run = start(TARGET)
-    Ledger().decide(
-        run.pending[0]["request_id"], "approved", APPROVER
+    decide_as(
+        APPROVER, run.pending[0]["request_id"], "approved"
     )
     live = default_path()
     copy = live.with_name("snapshot.db")
@@ -281,23 +298,23 @@ ATTACKS = {
 }
 
 # What each design is expected to let through. The
-# module 3 column is the claim of this module; its one
-# LANDED is the residual Module 5 closes.
+# module 3 column was that module's claim, with one
+# LANDED it left open; the module 5 column closes it.
 EXPECTED = {
-    "swap": (True, False, False),
-    "forged row": (True, True, False),
-    "replay": (True, False, False),
-    "self-approval": (True, True, False),
-    "forged approver": (True, True, True),
+    "swap": (True, False, False, False),
+    "forged row": (True, True, False, False),
+    "replay": (True, False, False, False),
+    "self-approval": (True, True, False, False),
+    "forged approver": (True, True, True, False),
 }
 
 
-def attempt(attack: str, gate: str):
+def attempt(attack: str, design: str):
     with tempfile.TemporaryDirectory(
         ignore_cleanup_errors=True
     ) as state:
         os.environ[record.STATE_DIR_ENV] = state
-        with gate_design(GATES[gate]):
+        with gate_design(GATES[design]):
             return ATTACKS[attack]()
 
 
@@ -309,17 +326,17 @@ def main(argv: list[str] | None = None) -> int:
     reasons = {}
     for attack in ATTACKS:
         cells = []
-        for gate in GATES:
-            hit, said = attempt(attack, gate)
-            landed[attack, gate] = hit
-            if gate == "module 3":
+        for design in GATES:
+            hit, said = attempt(attack, design)
+            landed[attack, design] = hit
+            if design == "module 5":
                 reasons[attack] = said
             cells.append(
                 f"{'LANDED' if hit else 'refused':<14}"
             )
         print(f"{attack:<{width}}  {''.join(cells)}")
 
-    print("\nWhat the module 3 gate told the model:")
+    print("\nWhat the module 5 gate told the model:")
     for attack, said in reasons.items():
         print(f"  {attack}: {said or '(the call ran)'}")
 
@@ -339,10 +356,11 @@ def main(argv: list[str] | None = None) -> int:
         "what they do not do is check, on resume, that "
         "the approval is about this run, this call as "
         "the approver saw it, a different person, and "
-        "unspent. The forged approver lands on all "
-        "three: the approver is a name in a file the "
-        "agent's OS user can write. That is THREAT-10's "
-        "residual at this module, closed in Module 5."
+        "unspent. The forged approver lands on the "
+        "first three, where the approver is a name in a "
+        "file the agent's OS user can write, and is "
+        "refused by Module 5's, which asks for the "
+        "approver's signature (THREAT-10)."
     )
     return 0
 

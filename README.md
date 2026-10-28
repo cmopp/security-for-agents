@@ -17,4 +17,4 @@ Start at [modules/00-threat-model/README.md](modules/00-threat-model/README.md).
 
 ## Status
 
-Modules 0 to 4 are built and tagged. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Modules 3 and 4 each add a dependency, so reinstall from `requirements-lock.txt` when you reach them. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.
+Modules 0 to 5 are built and tagged. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Modules 3, 4 and 5 each add a dependency, so reinstall from `requirements-lock.txt` when you reach them. Module 5 also sets up a second Windows account for the agent; its [README](modules/05-agent-identity/README.md) walks through it. This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.

@@ -22,6 +22,9 @@ Three tables:
   allowed. Module 2 counted these in process memory,
   and a run that pauses and resumes in a new process
   started again from zero (THREAT-4).
+- `assertions`: from Module 5, the id of every signed
+  request the broker accepted, so that a captured
+  request cannot be sent twice.
 
 Every connection is opened for one operation and
 closed after it, and every write runs inside
@@ -34,6 +37,11 @@ only.
 
 Nothing here stops a process running as the same OS
 user from editing the file (THREAT-10, THREAT-11).
+From Module 5 the ledger belongs to the broker, not to
+the agent. In split mode it lives under an account the
+agent's cannot read, and in either mode a decision row
+counts only if it carries the approver's signature
+(`signature`, checked by the gate).
 """
 from __future__ import annotations
 
@@ -70,11 +78,16 @@ create table if not exists approvals (
     approver      text,
     note          text,
     decided_at    text,
-    spent_at      text
+    spent_at      text,
+    signature     text
 );
 create table if not exists searches (
     thread_id text not null,
     at        text not null
+);
+create table if not exists assertions (
+    jti text primary key,
+    at  text not null
 );
 """
 
@@ -107,6 +120,7 @@ class Ledger:
         )
         with self.connect() as conn:
             conn.executescript(SCHEMA)
+            migrate(conn)
 
     @contextmanager
     def connect(self, write: bool = False):
@@ -183,6 +197,21 @@ class Ledger:
             (thread_id,),
         ).fetchone()[0]
 
+    # Signed requests (Module 5)
+
+    def use_assertion(self, jti: str) -> bool:
+        """Record a signed request's id. False if it
+        was seen before: a replay."""
+        with self.connect(write=True) as conn:
+            try:
+                conn.execute(
+                    "insert into assertions values (?, ?)",
+                    (jti, now()),
+                )
+            except sqlite3.IntegrityError:
+                return False
+        return True
+
     # Approvals: the agent's side
 
     def record_request(
@@ -193,6 +222,7 @@ class Ledger:
         args: dict,
         policy_reason: str,
         rationale: str,
+        requested_by: str = identity.AGENT,
     ) -> None:
         """Register a held call. A resumed run asks
         again with the same id, and the request already
@@ -211,7 +241,7 @@ class Ledger:
                     canonical_args(args),
                     policy_reason,
                     rationale,
-                    identity.AGENT,
+                    requested_by,
                     now(),
                 ),
             )
@@ -264,8 +294,15 @@ class Ledger:
         decision: str,
         approver: str,
         note: str = "",
+        signature: str = "",
     ) -> dict:
         """Record a human's answer, once.
+
+        From Module 5 the broker calls this after
+        checking the approver's signature, and stores
+        the signed decision with the row. A decision
+        written without one is recorded, and the gate
+        refuses to act on it.
 
         Segregation of duties is checked here, so the
         CLI refuses a self-approval at once, and again
@@ -300,13 +337,14 @@ class Ledger:
                 raise LedgerError(problem)
             conn.execute(
                 "update approvals set decision = ?, "
-                "approver = ?, note = ?, decided_at = ? "
-                "where request_id = ?",
+                "approver = ?, note = ?, decided_at = ?, "
+                "signature = ? where request_id = ?",
                 (
                     decision,
                     approver,
                     note,
                     now(),
+                    signature or None,
                     request_id,
                 ),
             )
@@ -319,3 +357,20 @@ class Ledger:
         events.approval_decided(row)
         anchor.seal()
         return row
+
+
+def migrate(conn) -> None:
+    """Bring a ledger written by Modules 3-4 up to this
+    schema: add the `signature` column. Old rows keep a
+    null there, and the gate refuses them."""
+    columns = {
+        row[1]
+        for row in conn.execute(
+            "pragma table_info(approvals)"
+        )
+    }
+    if "signature" not in columns:
+        conn.execute(
+            "alter table approvals "
+            "add column signature text"
+        )

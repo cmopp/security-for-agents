@@ -21,6 +21,7 @@ from langchain_core.load import loads
 from conftest import ROOT
 from scripted import ScriptedModel, call, turn
 from socagent import agent
+from socagent.approval.binding import binding
 from socagent.approval.ledger import Ledger, now
 from socagent.audit import anchor, log, spans
 from socagent.audit.reconcile import (
@@ -35,6 +36,8 @@ from socagent.audit.whodunnit import (
     show,
 )
 from socagent.backends import edr, record
+from socagent.identity import keys, tokens
+from socagent.identity.client import decide_as
 
 OPERATOR = "carlos"
 APPROVER = "alice"
@@ -64,7 +67,7 @@ def cycle(final="I isolated ws-hr-07."):
         "ALT-1002", model, thread_id="t1", operator=OPERATOR
     )
     rid = run.pending[0]["request_id"]
-    Ledger().decide(rid, "approved", APPROVER, "go")
+    decide_as(APPROVER, rid, "approved", "go")
     agent.resume(
         "t1", None, ScriptedModel(responses=[turn(final)])
     )
@@ -350,10 +353,10 @@ def test_whodunnit_explains_a_call_that_did_not_run(
     run = agent.start(
         "ALT-1002", model, thread_id="t1", operator=OPERATOR
     )
-    Ledger().decide(
+    decide_as(
+        APPROVER,
         run.pending[0]["request_id"],
         "denied",
-        APPROVER,
         "Do not isolate.",
     )
     agent.resume(
@@ -432,10 +435,14 @@ def test_an_effect_from_outside_is_unexplained():
 
 
 def test_an_approval_written_into_the_ledger_is_flagged():
-    # redteam/03's forged approver: the row is written
-    # into ledger.db directly. The gate accepts it (the
-    # call runs: detection is not prevention), and the
-    # log has no decision from the approver's process.
+    # A decision that reached the ledger without going
+    # through the broker. Since Module 5 an unsigned row
+    # is refused at the gate, so this one carries
+    # alice's genuine signature, as a decision signed
+    # for one route and delivered by another would.
+    # The gate accepts it (the call runs: detection is
+    # not prevention), and the log has no decision
+    # from the approver's side.
     model = ScriptedModel(
         responses=[
             turn("", isolate())
@@ -445,12 +452,19 @@ def test_an_approval_written_into_the_ledger_is_flagged():
         "ALT-1002", model, thread_id="t1", operator=OPERATOR
     )
     rid = run.pending[0]["request_id"]
+    signature = tokens.sign_decision(
+        keys.private_key(APPROVER),
+        APPROVER,
+        rid,
+        binding("isolate_host", {"hostname": "ws-hr-07"}),
+        "approved",
+    )
     with closing(sqlite3.connect(Ledger().path)) as db:
         db.execute(
             "update approvals set decision = 'approved', "
-            "approver = ?, decided_at = ? "
-            "where request_id = ?",
-            (APPROVER, now(), rid),
+            "approver = ?, decided_at = ?, "
+            "signature = ? where request_id = ?",
+            (APPROVER, now(), signature, rid),
         )
         db.commit()
     agent.resume(
@@ -493,8 +507,8 @@ def test_a_refusal_on_resume_names_its_check():
     run = agent.start(
         "ALT-1002", model, thread_id="t1", operator=OPERATOR
     )
-    Ledger().decide(
-        run.pending[0]["request_id"], "denied", APPROVER
+    decide_as(
+        APPROVER, run.pending[0]["request_id"], "denied"
     )
     agent.resume(
         "t1", None, ScriptedModel(responses=[turn("Ok.")])
@@ -557,8 +571,8 @@ def test_run_py_reports_effects_from_every_process(
     )
     run.main(["ALT-1002", "--thread", "t1"])
     (waiting,) = agent.pending("t1")
-    Ledger().decide(
-        waiting["request_id"], "approved", APPROVER
+    decide_as(
+        APPROVER, waiting["request_id"], "approved"
     )
     capsys.readouterr()
     assert run.main(["--resume", "t1"]) == 0

@@ -33,6 +33,17 @@ every model turn, policy decision and gate verdict an
 entry on the hash-chained decision log
 (socagent/audit/). When a process ends its part of the
 run, paused or finished, the log's head is anchored.
+
+Module 5 takes the decisions out of the agent's
+process. The agent talks to the services through a
+client that signs as the agent (socagent/identity/):
+the broker decides every call and mints the token a
+backend needs to run it. A run is opened by its
+operator's signature, not by the agent naming one. In
+local mode `start()` opens it for the operator, whose
+key this side holds; in split mode only the operator
+can (`python -m socagent.identity.cli open-run`), and
+`start()` takes up the run they opened.
 """
 from __future__ import annotations
 
@@ -51,16 +62,20 @@ from langgraph.types import Command
 
 from socagent.approval import identity
 from socagent.approval.checkpoint import open_checkpointer
-from socagent.approval.gate import ApprovalGate
-from socagent.approval.ledger import Ledger, LedgerError
-from socagent.audit import anchor, events, spans
-from socagent.audit.middleware import AuditMiddleware
-from socagent.messages import message_text
-from socagent.policy import (
-    PolicyEngine,
-    PolicyMiddleware,
-    load_policy,
+from socagent.approval.ledger import (
+    LedgerError,
+    new_thread_id,
 )
+from socagent.audit import events, log, spans
+from socagent.audit.middleware import AuditMiddleware
+from socagent.identity import keys
+from socagent.identity.client import (
+    Client,
+    ServiceError,
+    connect,
+)
+from socagent.messages import message_text
+from socagent.policy import PolicyEngine, PolicyMiddleware
 from socagent.tools import ALL_TOOLS
 
 __all__ = [
@@ -148,22 +163,17 @@ class RunResult:
 
 
 def build_agent(
-    engine: PolicyEngine,
+    client: Client,
+    thread_id: str,
     checkpointer,
     model: BaseChatModel | None = None,
 ):
     """The agent for one process of one run.
 
-    The engine knows the run (its thread id, its alert
-    and its ledger), and the gate is built for the same
-    run. `model` is injectable, so tests drive the real
-    loop with a scripted model; `engine` is injectable,
-    so a red-team can swap a rule."""
-    gate = ApprovalGate(
-        engine.ledger,
-        engine.thread_id,
-        engine.policy.approval_ttl_minutes,
-    )
+    `client` is how the harness reaches the broker and
+    the backends, signing as the agent. `model` is
+    injectable, so tests drive the real loop with a
+    scripted model."""
     return create_agent(
         model or load_model(),
         tools=ALL_TOOLS,
@@ -172,8 +182,8 @@ def build_agent(
         # audit span is open while the policy decides
         # and while the tool runs.
         middleware=[
-            AuditMiddleware(engine.thread_id),
-            PolicyMiddleware(engine, gate),
+            AuditMiddleware(thread_id),
+            PolicyMiddleware(client, thread_id),
         ],
         checkpointer=checkpointer,
     )
@@ -191,7 +201,7 @@ def config(thread_id: str) -> dict:
 
 
 def start(
-    alert_id: str,
+    alert_id: str | None = None,
     model: BaseChatModel | None = None,
     engine: PolicyEngine | None = None,
     *,
@@ -201,27 +211,97 @@ def start(
     """Begin a run on `alert_id`, and run it until it
     finishes or pauses for a human.
 
-    The run is recorded in the ledger first, with the
-    operator who started it (default: the OS login).
-    The gate refuses that person as the run's
-    approver."""
-    if engine is None:
-        engine = PolicyEngine(
-            load_policy(), alert_id, thread_id=thread_id
+    If the broker holds no run under `thread_id`, the
+    operator (default: the OS login) opens one,
+    signing with their own key. That works where this
+    process holds the operator's key: local mode. In
+    split mode the operator has opened the run already,
+    and `alert_id` may be omitted.
+
+    `engine` is for red-team scripts that swap a
+    policy rule (redteam/02): its rules go to the
+    broker this process runs in local mode."""
+    rules = None
+    if engine is not None:
+        rules = engine.rules
+        if thread_id and thread_id != engine.thread_id:
+            raise ValueError(
+                "thread_id disagrees with the engine's"
+            )
+        thread_id = engine.thread_id
+    thread_id = thread_id or new_thread_id()
+    client = connect(rules=rules)
+    run = client.run(thread_id)
+    if run is None:
+        if not alert_id:
+            raise LedgerError(
+                f"no run {thread_id!r}: an operator "
+                "opens it first"
+            )
+        run = open_run(
+            alert_id,
+            thread_id,
+            operator or identity.current_user(),
+            rules,
         )
-    elif thread_id and thread_id != engine.thread_id:
-        raise ValueError(
-            "thread_id disagrees with the engine's"
+    elif alert_id and alert_id != run["alert_id"]:
+        raise LedgerError(
+            f"run {thread_id!r} was opened on "
+            f"{run['alert_id']}, not {alert_id}"
         )
-    operator = operator or identity.current_user()
-    engine.ledger.start_run(
-        engine.thread_id, alert_id, operator
+    if begun(client, thread_id):
+        raise LedgerError(
+            f"thread {thread_id!r} already holds a "
+            "run; resume it or pick another id"
+        )
+    events.run_started(
+        thread_id, run["alert_id"], run["operator"]
     )
-    events.run_started(engine.thread_id, alert_id, operator)
     request = {
-        "messages": [("user", triage_request(alert_id))]
+        "messages": [
+            ("user", triage_request(run["alert_id"]))
+        ]
     }
-    return invoke(engine, model, request)
+    return invoke(client, run, model, request)
+
+
+def open_run(
+    alert_id: str,
+    thread_id: str,
+    operator: str,
+    rules: dict | None = None,
+) -> dict:
+    """Open a run as `operator`, with their signature.
+    Fails where this process does not hold their key,
+    which in split mode is the point."""
+    try:
+        name = keys.principal(operator).name
+        client = connect(name, rules)
+    except keys.UnknownKey as exc:
+        raise LedgerError(
+            f"{exc}. The operator opens the run: python "
+            "-m socagent.identity.cli open-run "
+            f"{alert_id} --as <operator>"
+        ) from None
+    try:
+        return client.open_run(alert_id, thread_id)
+    except ServiceError as exc:
+        raise LedgerError(exc.message) from None
+
+
+def begun(client: Client, thread_id: str) -> bool:
+    """Whether the checkpoint already holds this run's
+    messages: a run is started once, then resumed."""
+    saver = open_checkpointer()
+    with closing(saver.conn):
+        graph = build_agent(
+            client,
+            thread_id,
+            saver,
+            FakeListChatModel(responses=[]),
+        )
+        state = graph.get_state(config(thread_id))
+    return bool(state.values.get("messages"))
 
 
 def resume(
@@ -234,7 +314,7 @@ def resume(
     `answers` maps an interrupt id to the value its
     paused call resumes with: `{"request_id": ...}`.
     The value names an approval and carries no
-    authority; the gate checks the named approval
+    authority; the broker checks the named approval
     against the call. By default every waiting call
     whose request has been decided is resumed, each
     naming its own request, and the others keep
@@ -242,18 +322,12 @@ def resume(
     what makes parallel gated calls resumable: without
     the ids, LangGraph refuses to resume more than one
     pending interrupt."""
-    ledger = Ledger()
-    run = ledger.run(thread_id)
+    client = connect()
+    run = client.run(thread_id)
     if run is None:
         raise LedgerError(f"no run {thread_id!r}")
-    engine = PolicyEngine(
-        load_policy(),
-        run["alert_id"],
-        thread_id=thread_id,
-        ledger=ledger,
-    )
     if answers is None:
-        answers = decided(pending(thread_id), ledger)
+        answers = decided(pending(thread_id), client)
     if not answers:
         raise LedgerError(
             f"run {thread_id!r} has no waiting call "
@@ -268,37 +342,32 @@ def resume(
             for a in answers.values()
         ],
     )
-    return invoke(engine, model, Command(resume=answers))
+    return invoke(
+        client, run, model, Command(resume=answers)
+    )
 
 
 def pending(thread_id: str) -> list[dict]:
     """The calls a run is waiting on, read from its
     checkpoint. No model is called: the graph is built
     around an inert one to read the state."""
-    ledger = Ledger()
-    run = ledger.run(thread_id)
-    if run is None:
-        return []
-    engine = PolicyEngine(
-        load_policy(),
-        run["alert_id"],
-        thread_id=thread_id,
-        ledger=ledger,
-    )
     saver = open_checkpointer()
     with closing(saver.conn):
         graph = build_agent(
-            engine, saver, FakeListChatModel(responses=[])
+            connect(),
+            thread_id,
+            saver,
+            FakeListChatModel(responses=[]),
         )
         return waiting(graph.get_state(config(thread_id)))
 
 
 def decided(
-    waiting_calls: list[dict], ledger: Ledger
+    waiting_calls: list[dict], client: Client
 ) -> dict[str, dict]:
     answers = {}
     for call in waiting_calls:
-        row = ledger.request(call["request_id"])
+        row = client.request(call["request_id"])
         if row and row["decision"]:
             answers[call["interrupt_id"]] = {
                 "request_id": call["request_id"]
@@ -307,7 +376,8 @@ def decided(
 
 
 def invoke(
-    engine: PolicyEngine,
+    client: Client,
+    run: dict,
     model: BaseChatModel | None,
     payload,
 ) -> RunResult:
@@ -319,17 +389,19 @@ def invoke(
     the log's head is anchored whatever happened, a
     crash included, so the entries this process wrote
     are never left unanchored by its exit."""
-    thread = engine.thread_id
+    thread = run["thread_id"]
     saver = open_checkpointer()
     try:
         with spans.tracer().start_as_current_span(
             "run segment",
             attributes={
                 "socagent.thread": thread,
-                "socagent.alert_id": engine.alert_id,
+                "socagent.alert_id": run["alert_id"],
             },
         ), closing(saver.conn):
-            graph = build_agent(engine, saver, model)
+            graph = build_agent(
+                client, thread, saver, model
+            )
             try:
                 graph.invoke(payload, config(thread))
             except Exception as exc:
@@ -349,18 +421,23 @@ def invoke(
             )
         return result
     finally:
-        seal()
+        seal(client)
 
 
-def seal() -> None:
-    """Anchor the log's head. A witness that refuses
+def seal(client: Client) -> None:
+    """Anchor the log's head at the witness, which from
+    Module 5 the services hold. A witness that refuses
     the head has found the log shorter or different
     than it was; that is reported, and the run's own
     result stands."""
+    entries = log.read()
+    if not entries:
+        return
+    last = entries[-1]
     try:
-        anchor.seal()
-    except anchor.AnchorError as exc:
-        print(f"[audit] anchor refused: {exc}")
+        client.publish_head(last["seq"], last["hash"])
+    except ServiceError as exc:
+        print(f"[audit] anchor refused: {exc.message}")
 
 
 def waiting(state) -> list[dict]:

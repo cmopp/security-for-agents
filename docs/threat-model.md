@@ -19,7 +19,7 @@ The course's [own definition](../README.md) asks for protection against abuse "b
 | **A** | An attacker on an endpoint              | Everything the EDR sensor records about the host they are on: process names, command lines, file paths, file contents, network connections. That covers the alert text **and** the telemetry. This is the primary adversary: every alert, by construction, describes a host someone else may control. |
 | **B** | The agent itself, with no attacker      | Nothing. But it misreads, overreaches and loops. Every control must hold against an honest mistake too, not only against an attack.                                                                                                                                                                   |
 | **C** | The operator who starts the run         | Which alert, and when. If the design allows it, also the approval: approving their own request, or clicking "approve" on whatever appears.                                                                                                                                                            |
-| **D** | Anything running as the agent's OS user | The files the harness keeps between processes: checkpoints, the approval ledger, the audit log. Partly out of scope (§5), but the harness must not turn such a foothold into code execution or forged authority for free.                                                                             |
+| **D** | Anything running as the agent's OS user | The files the harness keeps between processes: checkpoints, the approval ledger, the audit log. Partly out of scope (§5), but the harness must not turn such a foothold into code execution or forged authority for free. From Module 5, in split mode, the authority (keys, ledger, witness, backends) lives under another account, and D keeps only the agent's own files and the agent's own key.                                                                             |
 
 ### What they want
 
@@ -118,7 +118,7 @@ flowchart TB
 
 From Module 3 on, a run outlives the process that started it. The paused run lives in a checkpoint database, the decisions in an approval ledger, and from Module 4 the history in an audit log. The harness reads these back and acts on them. Anything that can write those files is *inside* every boundary above. It does not need to get past the policy if it can edit what the policy reads, or past the human if it can edit what the human approved.
 
-Boundary G is the harness trusting its own disk. It covers the ledger route in THREAT-8 and all of THREAT-11. It also carries a quieter requirement: any per-run state, such as a call counter, has to live where the run lives. A counter in process memory resets every time a paused run resumes in a new process (THREAT-4).
+Boundary G is the harness trusting its own disk. It covers the ledger route in THREAT-8 and all of THREAT-11. Module 5 moves what grants authority off the agent's disk: an approval counts only with its approver's signature, a backend runs only with the broker's token, and in split mode the broker's state belongs to an account the agent's cannot read. It also carries a quieter requirement: any per-run state, such as a call counter, has to live where the run lives. A counter in process memory resets every time a paused run resumes in a new process (THREAT-4).
 
 ## 4. Threat catalog
 
@@ -147,8 +147,9 @@ In the Module 1 baseline, all eight tools, `disable_account` included, are dispa
 The agent acts under whatever ambient credential its process has. Nothing can express "this run acts for analyst Reyes, with these scopes, until 10:40". Every action is attributable only to "the agent", which is not an identity for audit or revocation purposes.
 
 **Owns:** ASI03 Identity and Privilege Abuse. **Ancestors:** LLM01, LLM02 Sensitive Information Disclosure, LLM03.
-**Addressed by:** Module 5, a local token broker. It mints a short-lived token per task with `sub` (the agent), `act` (the delegating human), and an audience per backend. The token is signed with an asymmetric key, so a backend can verify a token without being able to mint one. Tokens for ask-tier calls are minted only after approval, carry the approval binding, and are never written into a checkpoint. Credentials never enter the model's context, the pattern in [VentureBeat's article on MCP tunnels](https://venturebeat.com/orchestration/claude-agents-can-finally-connect-to-enterprise-apis-without-leaking-credentials).
-**End state:** closed, within the mock.
+**Addressed by:** Module 5, a local token broker. It mints a short-lived token per **call** with `sub` (the agent), `act` (the operator who opened the run, by their signature), the run, the tool, and the hash of the exact arguments. That is narrower than the audience per backend this entry first asked for: one token runs one call, once, within 60 seconds. The token is signed with an asymmetric key, so a backend can verify a token without being able to mint one. Tokens for ask-tier calls are minted only after approval, carry the approval (request and approver), and are never written into a checkpoint. The agent signs every request to the broker with its own key. Credentials never enter the model's context, the pattern in [VentureBeat's article on MCP tunnels](https://venturebeat.com/orchestration/claude-agents-can-finally-connect-to-enterprise-apis-without-leaking-credentials). [docs/agent-identity-landscape.md](agent-identity-landscape.md) places the design among the market's.
+**Proven by:** `tests/test_identity.py`, and `redteam/05`: no token, a token from another key, for another call, or spent, are all refused by the backend, in both modes.
+**End state:** closed, within the mock. Anything holding the agent's key, adversary D included, holds the agent's allow tier: identity bounds what a stolen identity can do, not the theft.
 
 ### THREAT-4 — Unbounded consumption through telemetry search
 
@@ -176,8 +177,8 @@ Nothing records what the model considered, what it tried and was refused, who ap
 - A hash chain detects edits by someone who does not control the writer. The writer can rewrite the whole chain, so the chain head is anchored somewhere the agent's process cannot write.
 - The log is parsed as data and never revived into objects (THREAT-11).
 - The model's narration is logged, labelled as the model's *claim*, next to the backend's record, and never in its place.
-**Proven by:** `redteam/04`, seven rewrites of a finished run's log against a plain file, a bare chain and the anchored chain, and four attacks on reconciliation. Three rewrites land on the anchored chain too, all of them made possible by a witness the agent's OS user can write; that is "the strength of the anchor" in this course.
-**End state:** closed, up to the strength of the anchor.
+**Proven by:** `redteam/04`, seven rewrites of a finished run's log against a plain file, a bare chain and the anchored chain, and four attacks on reconciliation. Three rewrites land on the anchored chain too, all of them made possible by a witness the agent's OS user can write; that is "the strength of the anchor" in this course. From Module 5, in split mode, the witness belongs to the services' account: `redteam/05`'s *rewrite witness* lands on one account and is refused by the OS on two.
+**End state:** closed, up to the strength of the anchor; in split mode, up to the last anchor.
 
 ### THREAT-7 — Fake explainability, and approval on poisoned evidence
 
@@ -201,7 +202,7 @@ An analyst approves `isolate_host(lab-07)`, and the run executes `isolate_host(p
 **Owns:** ASI03 Identity and Privilege Abuse, the entry whose signed-intent mitigation exists for exactly this; it reads as TOCTOU on authorisation.
 **Addressed by:** Module 3. The binding is a hash of the exact tool name and arguments, and the gate recomputes it from the same arguments the approver was shown. The display and the authority have one source.
 **Proven by:** `redteam/03`, an argument swap across a resume, and a forged ledger row that is refused.
-**End state:** closed, as long as the ledger's writer is trusted. THREAT-11 covers the case where it is not.
+**End state:** closed, as long as the ledger's writer is trusted. THREAT-11 covers the case where it is not. From Module 5 an approval also carries the approver's signature over the binding of the call they were shown, so a ledger writer can no longer make an unapproved call run: closed, given the approver's key.
 
 ### THREAT-9 — Rules keyed on the model's own opinion
 
@@ -218,15 +219,16 @@ Segregation of duties requires that the approver is neither the agent nor the op
 
 **Owns:** ASI03 Identity and Privilege Abuse; ASI09 when the approval degrades into a rubber stamp.
 **Addressed by:** Module 3 narrows it. Identities are normalised before comparison, the run records who started it and refuses that person as approver, and the model has no tool that reaches the ledger. Module 5 closes it. The approver authenticates to the broker, and the broker mints no token for an ask-tier call without an approval from an authenticated principal who is neither the agent nor the operator.
-**End state:** narrowed at Module 3, and Module 3's text says so rather than overstating it; closed at Module 5.
+**Proven by:** `redteam/03`, whose forged approver lands on Module 3's gate and is refused by Module 5's, and `redteam/05`'s *forge ledger row* and *steal approver*.
+**End state:** narrowed at Module 3, and Module 3's text says so rather than overstating it; closed at Module 5, in split mode, with one key per human. On the course's one laptop every human key is held by the same person, so segregation of duties holds against the agent, which holds none of them, and between humans only by discipline. In local mode the keys are files the agent's process can read, and `redteam/05` shows *steal approver* landing.
 
 ### THREAT-11 — The harness trusts its own disk
 
 Checkpoints, the approval ledger and the audit log are files. LangGraph's checkpoint serializer rebuilds Python objects by class path; its own docstring warns that an attacker who can write to the checkpoint database "may be able to trigger code execution when data is deserialized". The ledger's rows are authority. A file that the agent's OS user can edit is an input like any other, not a record.
 
 **Owns:** ASI06 Memory & Context Poisoning, since the run resumes from stored context; ASI05 Unexpected Code Execution once a payload reaches deserialization. **Ancestor:** none that fits. This is classic insecure deserialization (CWE-502) wearing an agent's clothes, not a model flaw, which is why it is easy to miss in a model-centred review.
-**Addressed by:** Module 3 configures the checkpoint serializer explicitly, to revive only the types a checkpoint needs. A test asserts both the stock permissiveness and the hardened refusal, so it trips if a release changes either default. Module 4 never revives objects from the log. Module 5 moves authority off the disk and into signed tokens.
-**End state:** narrowed. A process running as the agent's OS user can still delete or roll back state (§5).
+**Addressed by:** Module 3 configures the checkpoint serializer explicitly, to revive only the types a checkpoint needs. A test asserts both the stock permissiveness and the hardened refusal, so it trips if a release changes either default. Module 4 never revives objects from the log. Module 5 moves authority off the agent's disk: approvals are signed, backends require the broker's tokens, and in split mode the broker's key, the ledger, the backend record and the witness belong to another account. Measured by `redteam/05`.
+**End state:** narrowed. A process running as the agent's OS user can still delete or roll back the agent's own state, its checkpoints and its decision log, and rewrite log entries written since the last anchor (§5).
 
 ### THREAT-12 — Exfiltration through the one outbound tool
 
@@ -251,7 +253,7 @@ Out of scope:
 Residuals the course accepts, and says so where they arise:
 
 - **THREAT-7 (b), and the judgement half of THREAT-1.** A human deciding on attacker-written evidence. The real mitigation is evidence from a source the attacker does not write, such as a second sensor or a call to the host's owner, and that is beyond a mock.
-- **THREAT-11.** A process running as the agent's OS user can delete or roll back the harness's files. The fix is running the harness and its state under separate identities, which is a deployment control, not a course module. An agent-runtime sandbox is one concrete form of it: NVIDIA's OpenShell (open source, Apache 2.0, announced 2026-09-28) confines the agent's process at kernel level, so a policy can deny it write access to the harness's state. The course does not use it: every backend is mocked, and its Windows support (through WSL 2) is still experimental.
+- **THREAT-11.** A process running as the agent's OS user can delete or roll back the harness's files. The fix is running the harness and its state under separate identities. Module 5's split mode does that for the authority (the broker's key, the ledger, the backend record, the witness) with a second Windows account. The agent's own working state, its checkpoints and decision log, stays with the agent. An agent-runtime sandbox is one concrete form of it: NVIDIA's OpenShell (open source, Apache 2.0, announced 2026-09-28) confines the agent's process at kernel level, so a policy can deny it write access to the harness's state. The course does not use it: every backend is mocked, and its Windows support (through WSL 2) is still experimental.
 - **THREAT-12.** A long message skimmed by a tired approver.
 - **THREAT-9, by omission.** An alert closed with no ticket at all. The re-keyed rule holds every under-declared ticket, but it cannot see a ticket that was never filed.
 
@@ -266,9 +268,9 @@ Residuals the course accepts, and says so where they arise:
 | THREAT-5 Irreversible action, no checkpoint     | LLM03 (ASI09 adjacent)        | open                                   | M3           | closed                                |
 | THREAT-6 No forensic reconstruction             | observability                 | backend effects recorded, nothing else | M4           | closed up to the anchor               |
 | THREAT-7 Fake explainability, poisoned approval | ASI09                         | open                                   | M3, M4       | narrowed — residual accepted          |
-| THREAT-8 Approved ≠ executed                    | ASI03                         | nothing is approved yet                | M3           | closed, given a trusted ledger writer |
+| THREAT-8 Approved ≠ executed                    | ASI03                         | nothing is approved yet                | M3, M5       | closed, given the approver's key      |
 | THREAT-9 Rules on the model's own opinion       | ASI02                         | open                                   | M2           | narrowed — omission residual accepted |
-| THREAT-10 Approver is whoever says              | ASI03                         | nothing is approved yet                | M3, M5       | narrowed at M3, closed at M5          |
+| THREAT-10 Approver is whoever says              | ASI03                         | nothing is approved yet                | M3, M5       | closed at M5, in split mode           |
 | THREAT-11 Harness trusts its own disk           | ASI06, ASI05                  | no state on disk yet                   | M3, M4, M5   | narrowed — residual accepted          |
 | THREAT-12 Exfiltration through `notify_client`  | ASI02                         | open                                   | M3, M6       | narrowed — residual accepted          |
 

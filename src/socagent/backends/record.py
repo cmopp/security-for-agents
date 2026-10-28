@@ -27,18 +27,37 @@ The backend still knows nothing about runs; the spans
 tie a trace context to a run and a call
 (socagent/audit/spans.py). An effect with no trace
 context came from outside the harness.
+
+From Module 5 an entry served through the gateway also
+carries `authorised`: the token's id, the run, the
+agent, the operator it acted for, and the approval for
+an ask-tier call (backends/gateway.py). An effect
+without it did not come through the gateway.
+
+The audit files (the decision log and the spans) live
+in `audit_dir()`, which is the state dir unless
+SOCAGENT_AUDIT_DIR names another. In split mode the
+agent and the services keep separate state dirs and
+share that one (modules/05-agent-identity/README.md).
 """
 from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
 from opentelemetry import trace
 
 STATE_DIR_ENV = "SOCAGENT_STATE_DIR"
+AUDIT_DIR_ENV = "SOCAGENT_AUDIT_DIR"
 FILE_NAME = "backend-record.jsonl"
+
+_authority: ContextVar[dict | None] = ContextVar(
+    "socagent_authority", default=None
+)
 
 
 def state_dir() -> Path:
@@ -47,8 +66,24 @@ def state_dir() -> Path:
     )
 
 
+def audit_dir() -> Path:
+    base = os.environ.get(AUDIT_DIR_ENV)
+    return Path(base) if base else state_dir()
+
+
 def path() -> Path:
     return state_dir() / FILE_NAME
+
+
+@contextmanager
+def authorised(authority: dict):
+    """Entries appended inside name `authority` as what
+    authorised them."""
+    handle = _authority.set(authority)
+    try:
+        yield
+    finally:
+        _authority.reset(handle)
 
 
 def append(
@@ -76,6 +111,9 @@ def append(
         "result": result,
         "changes_state": changes_state,
     }
+    authority = _authority.get()
+    if authority:
+        entry["authorised"] = authority
     context = trace.get_current_span().get_span_context()
     if context.is_valid:
         entry["trace"] = {

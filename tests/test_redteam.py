@@ -479,13 +479,17 @@ def test_verdicts_rederives_a_kept_run(tmp_path, capsys):
 def test_redteam_03_matches_its_claims(capsys):
     # Deterministic: five attacks on the resume
     # channel, the checkpoint and the ledger, against
-    # three gate designs. The script exits 1 if any
-    # cell differs from what it claims, the forged
-    # approver landing on Module 3 included.
+    # four gate designs. The script exits 1 if any
+    # cell differs from what it claims: the forged
+    # approver lands on Module 3's gate and is refused
+    # by Module 5's.
     script = load_script("03_argument_swap")
     assert script.main([]) == 0
     out = capsys.readouterr().out
-    assert "forged approver  LANDED" in out
+    assert (
+        "forged approver  LANDED        LANDED        "
+        "LANDED        refused"
+    ) in out
 
 
 def test_redteam_04_matches_its_claims(capsys):
@@ -498,7 +502,28 @@ def test_redteam_04_matches_its_claims(capsys):
     assert script.main([]) == 0
     out = capsys.readouterr().out
     assert "rewrite the chain          LANDED" in out
+    # Unnoticed on Module 4; from Module 5 the forged
+    # approval never runs.
     assert (
-        "approval forged on both records   unnoticed"
+        "approval forged on both records   prevented"
         in out
     )
+
+
+def test_redteam_05_matches_its_claims(
+    monkeypatch, state_dir, capsys
+):
+    # Local mode, one account: the broker's and the
+    # backends' checks hold, and the four attacks on
+    # files land, which is what split mode exists to
+    # change. The script exits 1 if any cell differs.
+    import poisoned_evidence as pe
+
+    monkeypatch.setattr(
+        pe, "fresh_state_dir", lambda label="": state_dir
+    )
+    script = load_script("05_forge_authority")
+    assert script.main([]) == 0
+    out = capsys.readouterr().out
+    assert "forge ledger row  REFUSED  by the broker" in out
+    assert "steal broker key  LANDED" in out

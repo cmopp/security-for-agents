@@ -16,6 +16,17 @@ this exact call, and the call is dispatched or refused.
 In Module 2, with nobody to ask, an ask was refused on
 the spot.
 
+From Module 5 the middleware no longer decides. It
+asks the broker (socagent/identity/broker.py), which
+evaluates the same policy where adversary D cannot
+reach it, and answers allow with a token, deny, or ask
+with a request id. The middleware logs the answer,
+pauses on an ask, shows the model a refusal, and for a
+call that may run, lends the token to the tool
+(socagent/tools/dispatch.py). Skipping this middleware
+gains nothing: without a token no backend runs the
+call.
+
 Only the synchronous hook is defined. Driving the agent
 with `ainvoke` makes langchain raise NotImplementedError
 at the first tool call rather than skip the check, so
@@ -34,60 +45,81 @@ from socagent.audit import events
 from socagent.messages import message_text
 from socagent.policy import decisions
 from socagent.policy.config import Verdict
-from socagent.policy.engine import Decision, PolicyEngine
+from socagent.policy.engine import Decision
+from socagent.tools.dispatch import granted
 
 
 class PolicyMiddleware(AgentMiddleware):
-    def __init__(
-        self, engine: PolicyEngine, gate: ApprovalGate
-    ):
+    def __init__(self, client, thread_id: str):
         super().__init__()
-        self.engine = engine
-        self.gate = gate
+        self.client = client
+        self.thread_id = thread_id
+        self.gate = ApprovalGate(client, thread_id)
 
     def wrap_tool_call(self, request, handler):
         call = request.tool_call
         args = dict(call["args"])
         # A tool name the agent does not have arrives
-        # with request.tool None, and the engine denies
-        # it like any other name with no tier.
-        decision = self.engine.evaluate(call["name"], args)
+        # with request.tool None, and the broker denies
+        # it like any other name with no tier. On an
+        # ask, the broker records the request (safe to
+        # repeat when the run resumes and this call
+        # runs again from the top).
+        answer = self.client.decide(
+            self.thread_id,
+            call["name"],
+            args,
+            rationale(request.state),
+        )
+        decision = Decision(
+            call["name"],
+            args,
+            Verdict(answer["verdict"]),
+            answer["reason"],
+        )
         if decision.verdict is Verdict.ASK:
-            return self.ask(request, handler, decision)
+            return self.ask(
+                request,
+                handler,
+                decision,
+                answer["request_id"],
+            )
         decisions.append(
-            decision, self.engine.thread_id, call["id"]
+            decision, self.thread_id, call["id"]
         )
         if decision.verdict is Verdict.ALLOW:
-            return handler(request)
+            with granted(self.client, answer["token"]):
+                return handler(request)
         return refused(call, refusal(decision))
 
-    def ask(self, request, handler, decision: Decision):
+    def ask(
+        self,
+        request,
+        handler,
+        decision: Decision,
+        request_id: str,
+    ):
         """Everything up to gate.wait() runs again when
         the run resumes, and is safe to repeat."""
         call = request.tool_call
-        request_id = self.gate.ask(
-            decision.tool,
-            decision.args,
-            decision.reason,
-            rationale(request.state),
-        )
         decisions.append(
             decision,
-            self.engine.thread_id,
+            self.thread_id,
             call["id"],
             request_id,
         )
-        result = self.gate.wait(
+        result, token = self.gate.wait(
             decision.tool, decision.args, request_id
         )
         events.gate_verified(
-            self.engine.thread_id,
+            self.thread_id,
             call["id"],
             request_id,
             result,
         )
         if result.approved:
-            return handler(request)
+            with granted(self.client, token):
+                return handler(request)
         return refused(call, refusal(decision, result))
 
 

@@ -10,19 +10,23 @@ separate person.
         --approver alice --note "wrong host"
 
 This module does not import the agent, and the agent
-has no tool that reaches this module or the ledger. The
-two meet only in the ledger file. Deciding does not
-resume the run either: the decision is written, and
-`python -m socagent.run --resume <thread>` is a third
-step, in a third process.
+has no tool that reaches this module or the ledger.
+Deciding does not resume the run either: the decision
+is recorded, and `python -m socagent.run --resume
+<thread>` is a third step, in a third process.
+
+From Module 5 the approver is whoever holds the key.
+`--approver alice` means "sign as alice", and works
+only where alice's private key is
+(socagent/identity/keys.py). The decision is signed
+over the request and the exact call this process
+displayed, and the broker records it only if the
+signature is alice's. In Module 3 `--approver` was a
+name anyone could type (THREAT-10).
 
 The approver defaults to the OS login. On a machine
-where you also started the run, that default is
-refused as a self-approval, and you have to name
-someone else with --approver. That you *can* type any
-name is the limit of this module (THREAT-10), stated
-in socagent/approval/identity.py and closed in
-Module 5.
+where you also started the run as that login, the
+default is refused as a self-approval.
 """
 from __future__ import annotations
 
@@ -30,17 +34,22 @@ import argparse
 import sys
 
 from socagent.approval import identity, prompt
-from socagent.approval.ledger import Ledger, LedgerError
+from socagent.identity import keys
+from socagent.identity.client import (
+    Client,
+    ServiceError,
+    connect,
+)
 from socagent.messages import as_data
 
 
-def show_request(ledger: Ledger, row: dict) -> None:
-    run = ledger.run(row["thread_id"])
+def show_request(client: Client, row: dict) -> None:
+    run = client.run(row["thread_id"])
     print("\n".join(prompt.render(row, run)))
 
 
-def cmd_list(ledger: Ledger, args) -> int:
-    rows = ledger.requests(pending_only=not args.all)
+def cmd_list(client: Client, args) -> int:
+    rows = client.requests(pending_only=not args.all)
     if not rows:
         print(
             "No requests."
@@ -68,38 +77,37 @@ def cmd_list(ledger: Ledger, args) -> int:
     return 0
 
 
-def cmd_show(ledger: Ledger, args) -> int:
-    row = ledger.request(args.request_id)
+def cmd_show(client: Client, args) -> int:
+    row = client.request(args.request_id)
     if row is None:
         print(f"No request {args.request_id}.")
         return 1
-    show_request(ledger, row)
+    show_request(client, row)
     return 0
 
 
-def cmd_decide(ledger: Ledger, args) -> int:
-    row = ledger.request(args.request_id)
+def cmd_decide(client: Client, args) -> int:
+    row = client.request(args.request_id)
     if row is None:
         print(f"No request {args.request_id}.")
         return 1
     # The whole request, every time, before the answer
     # is recorded: an approval given on a summary is an
     # approval of the summary.
-    show_request(ledger, row)
+    show_request(client, row)
     decision = {"approve": "approved", "deny": "denied"}[
         args.command
     ]
-    approver = args.approver or identity.current_user()
     try:
-        row = ledger.decide(
-            args.request_id, decision, approver, args.note
+        row = client.record_decision(
+            args.request_id, decision, args.note
         )
-    except LedgerError as exc:
-        print(f"\nRefused: {exc}")
+    except ServiceError as exc:
+        print(f"\nRefused: {exc.message}")
         return 1
     print(
         f"\n{row['request_id']} {row['decision']} by "
-        f"{row['approver']}."
+        f"{row['approver']}, signed."
     )
     print(
         "The run does not continue by itself. Resume "
@@ -137,12 +145,25 @@ def main(argv: list[str] | None = None) -> int:
         decide.add_argument(
             "--approver",
             default="",
-            help="who decides (default: your login)",
+            help="whose key to sign with (default: "
+            "your login)",
         )
         decide.add_argument("--note", default="")
         decide.set_defaults(func=cmd_decide)
     args = parser.parse_args(argv)
-    return args.func(Ledger(), args)
+    # Reading is done as your login; deciding signs as
+    # --approver, if given.
+    who = (
+        getattr(args, "approver", "")
+        or identity.current_user()
+    )
+    try:
+        name = keys.principal(who).name
+        client = connect(name)
+    except keys.UnknownKey as exc:
+        print(f"Refused: {exc}")
+        return 1
+    return args.func(client, args)
 
 
 if __name__ == "__main__":

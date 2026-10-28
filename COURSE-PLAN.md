@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0–4 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`). The checkpoint exercises of Modules 3 and 4 are deferred by Carlos, to be done after a first pass through the course. Modules 5–6 not started.
+**Status**: Modules 0–5 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`, `m05-identity`). The study of the code, tests and checkpoint exercises of Modules 3–5 is deferred by Carlos to an immersive review after a first pass through the course. Module 6 not started.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -47,7 +47,7 @@ An agent triages an EDR alert and proposes containment, against local mocks of a
 These apply from the first commit. Each one exists because v1 was missing it.
 
 - **Tag only after review.** A module is built, reviewed, fixed, and *then* committed and tagged. A tag cut before review freezes the defects the review finds. Tags: `m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`, `m05-identity`, `m06-capstone`.
-- **Tags are snapshots, never maintained branches.** They are not rewritten or re-pointed. Anything cross-cutting lands on `main`. (Kept from v1.)
+- **Tags are snapshots, never maintained branches.** They are not rewritten or re-pointed. Anything cross-cutting lands on `main`. (Kept from v1.) *Decided 2026-10-25, one exception before publishing:* while the repository is private and has a single user, one rewrite of the history is allowed. It inserts documentation-only fixes at each module commit (links into the private knowledge base and to v1, personal paths), changes the commit author email, re-points the tags, and is force-pushed. Every tag's tests are rerun after it, and the commit hashes in `CLAUDE.md` are updated. From the day the repository is public, the rule holds without exception, as before: tags stay as they are, and anything new lands on `main`.
 - **Nothing the environment can retire is hardcoded.** The model name comes from `GEMINI_MODEL` from the first commit. `.env` is gitignored and survives checkouts, so one setting keeps every tag runnable.
 - **Pinned dependencies.** `requirements-lock.txt` ships with Module 1. Install into the venv with the venv's own `python -m pip`, never a bare `pip`, which silently installs into the global Python.
 - **Ground truth from the backends.** Every mocked backend appends its effects to a persistent, append-only file. Runs span processes from Module 3 on, and Module 4 reconciles against this record, so it cannot live in process memory. A red-team decides whether it landed by reading that record, never the model's account of itself.
@@ -117,13 +117,21 @@ An append-only, hash-chained decision log reconciled against OpenTelemetry spans
 
 **Deliverable**: `src/socagent/audit/`, `redteam/04_rewrite_history.py`, `tests/test_audit.py`, `modules/04-audit-trail/README.md` and `sample-audit-report.md`.
 
-### Module 5 — Agent identity (~2.5h)
+### Module 5 — Agent identity (~4h) — built, tagged `m05-identity`
 
-The survey (`docs/agent-identity-landscape.md`) and a working local token broker.
+The survey (`docs/agent-identity-landscape.md`) and a working local token broker. Planned at ~2.5h; the second Windows account, decided below, adds the setup and the services process.
 
 - Asymmetric signing keys: backends verify, only the broker mints.
 - Tokens for ask-tier calls are minted after approval, carry the approval binding, and are never written into a checkpoint.
 - The approver authenticates to the broker, which closes THREAT-10.
+
+**Decided 2026-10-23: a second Windows account for the agent.** Without one, the broker's private key is a file the agent's process can read, and the backends are functions inside that process, so `redteam/05` could only report LANDED and THREAT-10 would end narrowed. The new account is the agent's, not the broker's: his own account is an administrator (UAC-filtered), so an agent running as Carlos could elevate, and Carlos's account is where human authority lives. The design that follows from it:
+
+- **Two modes, one code path.** *Local*: everything in one process, as in Modules 1–4; tests and `redteam/01`–`04` run this way. *Split*: the agent runs as the standard user `socagent`, and talks over HTTP on 127.0.0.1 (`SOCAGENT_SERVICES_URL`) to a services process running as the user's own account. That process hosts the broker, the mock backends, the approval ledger and the Module 4 witness. Both modes build the same signed requests and run the same handlers; only the transport differs.
+- **The broker is the policy decision point.** The agent's harness asks the broker for a decision on every call. The broker evaluates `policy.yaml` itself, keeps the search count, records ask-tier requests, and runs the gate's checks at redeem. Code in the agent's process can be bypassed by adversary D, so the checks that grant authority run where D cannot reach.
+- **Every backend call carries a token.** An EdDSA JWT, single-use, 60 seconds, bound to the thread, the tool and the hash of the exact arguments, with the operator as the `act` claim and the approval (request id, approver) for an ask. Backends hold only the broker's public key. Each effect in the backend record names the token that authorised it.
+- **Three signed things.** The operator signs the opening of a run (who started it is no longer a claim); the agent signs each request to the broker with its own key (private_key_jwt style); the approver signs each decision over the binding they were shown. The gate gains an eighth check, *signed by its approver*: an unsigned row, as in Module 3's forged-approver test, is refused.
+- **Accepted limits.** One laptop has one human, so Carlos holds every human key; a deployment puts SSO/OIDC there. Adversary D, holding the agent's own key, gets the agent's allow tier and can race the agent for a live token in its memory; it cannot reach the ask or deny tiers. Checkpoints and the agent's audit log stay writable by D, while the witness moves to the services side.
 
 ### Module 6 — Blast radius, kill switch, capstone (~3.5h)
 
@@ -153,6 +161,7 @@ security-for-agents/
 │   ├── agent.py, run.py, trace.py
 │   ├── tools/  backends/  policy/  approval/
 │   └── audit/  identity/  limits/
+├── deploy/windows/                    # M5: the agent's account, split mode
 ├── redteam/
 ├── tests/
 ├── policy.yaml

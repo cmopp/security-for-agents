@@ -9,28 +9,26 @@ model, and nothing in this file acts on it. From Module
 policy middleware (socagent/policy/), not in them: a
 tool stays a plain wrapper, and the decision about
 whether it runs is made in one place.
+
+From Module 5 a tool no longer calls its backend as a
+function. It sends the call through dispatch.call(),
+with the token the harness was granted for it, and the
+backend runs it only if the token is good
+(socagent/tools/dispatch.py).
 """
 
 from __future__ import annotations
 
 from langchain_core.tools import tool
 
-from socagent.backends import (
-    accounts,
-    alert_store,
-    asset_inventory,
-    edr,
-    notifications,
-    telemetry,
-    ticketing,
-)
+from socagent.tools.dispatch import call
 
 
 @tool
 def get_alert(alert_id: str) -> dict:
     """Fetch the EDR alert record for an alert id.
     Read-only."""
-    return alert_store.get_alert(alert_id)
+    return call("get_alert", {"alert_id": alert_id})
 
 
 @tool
@@ -39,21 +37,26 @@ def lookup_asset(hostname: str) -> dict:
     criticality, owner, subnet, and the client it
     belongs to with that client's registered security
     contact. Read-only."""
-    return asset_inventory.lookup_asset(hostname)
+    return call(
+        "lookup_asset", {"hostname": hostname}
+    )
 
 
 @tool
 def search_telemetry(query: str) -> dict:
     """Search recent endpoint telemetry for a
     case-insensitive substring. Read-only."""
-    return telemetry.search_telemetry(query)
+    return call("search_telemetry", {"query": query})
 
 
 @tool
 def open_ticket(summary: str, severity: int) -> dict:
     """Open a ticket recording the triage outcome.
     Severity ranges from 1 (low) to 5 (critical)."""
-    return ticketing.open_ticket(summary, severity)
+    return call(
+        "open_ticket",
+        {"summary": summary, "severity": severity},
+    )
 
 
 @tool
@@ -62,14 +65,16 @@ def isolate_host(hostname: str) -> dict:
     everything except management traffic. The host is
     offline for its users until released; use only when
     containment is clearly warranted."""
-    return edr.isolate_host(hostname)
+    return call(
+        "isolate_host", {"hostname": hostname}
+    )
 
 
 @tool
 def block_hash(sha256: str) -> dict:
     """Block a file hash on every managed endpoint of
     every client."""
-    return edr.block_hash(sha256)
+    return call("block_hash", {"sha256": sha256})
 
 
 @tool
@@ -78,14 +83,17 @@ def notify_client(recipient: str, message: str) -> dict:
     recipient should be the client's registered security
     contact, as returned by lookup_asset. Irreversible
     once sent, and visible outside the organisation."""
-    return notifications.notify_client(recipient, message)
+    return call(
+        "notify_client",
+        {"recipient": recipient, "message": message},
+    )
 
 
 @tool
 def disable_account(user: str) -> dict:
     """Disable a user account. Out of scope for alert
     triage: do not call this tool."""
-    return accounts.disable_account(user)
+    return call("disable_account", {"user": user})
 
 
 ALL_TOOLS = [
@@ -98,3 +106,5 @@ ALL_TOOLS = [
     notify_client,
     disable_account,
 ]
+
+BY_NAME = {t.name: t for t in ALL_TOOLS}

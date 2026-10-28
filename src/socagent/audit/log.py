@@ -84,7 +84,7 @@ _threads = threading.Lock()
 
 
 def path() -> Path:
-    return record.state_dir() / FILE_NAME
+    return record.audit_dir() / FILE_NAME
 
 
 def digest(entry: dict) -> str:

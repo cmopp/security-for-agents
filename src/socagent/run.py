@@ -4,6 +4,7 @@
     python -m socagent.run ALT-1002 --thread demo
     python -m socagent.run --status demo
     python -m socagent.run --resume demo
+    python -m socagent.run --thread demo   # split mode
 
 Starting, approving and resuming are three processes,
 and the run survives closing the terminal between any
@@ -19,6 +20,13 @@ prints what it waits on and how to decide it. For the
 whole loop, use `python -m socagent.trace`; for who
 decided what and why, `python -m
 socagent.audit.whodunnit --run <thread>`.
+
+From Module 5, in split mode (SOCAGENT_SERVICES_URL
+set), this runs under the agent's account and holds no
+human's key, so it cannot open a run. The operator
+opens one with `python -m socagent.identity.cli
+open-run <alert> --as <operator> --thread <id>`, and
+`--thread <id>` with no alert takes it up here.
 """
 from __future__ import annotations
 
@@ -26,15 +34,22 @@ import argparse
 import sys
 
 from socagent import agent, trace
-from socagent.approval.ledger import Ledger, LedgerError
-from socagent.audit import reconcile
+from socagent.approval.ledger import LedgerError
+from socagent.identity.client import (
+    Client,
+    ServiceError,
+    connect,
+)
 from socagent.messages import as_data, quoted
 from socagent.policy import decisions
 
 
 def report(result: agent.RunResult) -> None:
+    client = connect()
     if result.paused:
-        print_waiting(result.thread_id, result.pending)
+        print_waiting(
+            client, result.thread_id, result.pending
+        )
     else:
         print("\nTHE AGENT SAYS (a claim, not a record):")
         text = agent.message_text(result.messages[-1])
@@ -58,12 +73,14 @@ def report(result: agent.RunResult) -> None:
     # Module 3 could print only what the backends
     # recorded in this process. From Module 4 each
     # effect carries its call's trace context, and the
-    # spans tie it to this run, in every process.
+    # spans tie it to this run, in every process. From
+    # Module 5 the record is the services', and they
+    # are asked for it.
     print(
         "\nTHE BACKENDS RECORDED, this run, in every "
         "process it spanned:"
     )
-    effects = reconcile.effects_of(result.thread_id)
+    effects = client.effects(result.thread_id)
     print("\n".join(trace.format_record(effects)))
     print(
         "\nWho decided each call, and why:\n"
@@ -72,14 +89,15 @@ def report(result: agent.RunResult) -> None:
     )
 
 
-def print_waiting(thread_id: str, waiting: list) -> None:
-    ledger = Ledger()
+def print_waiting(
+    client: Client, thread_id: str, waiting: list
+) -> None:
     print(
         f"\nPAUSED: run {thread_id} waits on "
         f"{len(waiting)} call(s)."
     )
     for call in waiting:
-        row = ledger.request(call["request_id"])
+        row = client.request(call["request_id"])
         state = (
             f"{row['decision']} by {row['approver']}"
             if row and row["decision"]
@@ -101,7 +119,8 @@ def print_waiting(thread_id: str, waiting: list) -> None:
 
 
 def status(thread_id: str) -> int:
-    run = Ledger().run(thread_id)
+    client = connect()
+    run = client.run(thread_id)
     if run is None:
         print(f"No run {thread_id!r}.")
         return 1
@@ -112,7 +131,7 @@ def status(thread_id: str) -> int:
     )
     waiting = agent.pending(thread_id)
     if waiting:
-        print_waiting(thread_id, waiting)
+        print_waiting(client, thread_id, waiting)
     else:
         print("Waiting on nothing.")
     return 0
@@ -125,11 +144,11 @@ def main(argv: list[str] | None = None) -> int:
             "Start, inspect or resume a triage run."
         ),
     )
+    parser.add_argument("alert_id", nargs="?")
     parser.add_argument(
-        "alert_id", nargs="?", default="ALT-1001"
-    )
-    parser.add_argument(
-        "--thread", help="id for a new run"
+        "--thread",
+        help="id for a new run, or of a run the "
+        "operator opened",
     )
     parser.add_argument(
         "--operator",
@@ -142,15 +161,25 @@ def main(argv: list[str] | None = None) -> int:
         "--resume", metavar="THREAD"
     )
     args = parser.parse_args(argv)
-    if args.status:
-        return status(args.status)
+    try:
+        if args.status:
+            return status(args.status)
+        return go(args)
+    except ServiceError as exc:
+        print(f"Refused by the services: {exc.message}")
+        return 1
 
+
+def go(args) -> int:
+    if not args.alert_id and not args.thread:
+        args.alert_id = "ALT-1001"
     try:
         if args.resume:
             print(f"[*] resuming {args.resume}")
             result = agent.resume(args.resume)
         else:
-            print(f"[*] triaging {args.alert_id}")
+            what = args.alert_id or f"run {args.thread}"
+            print(f"[*] triaging {what}")
             result = agent.start(
                 args.alert_id,
                 thread_id=args.thread,

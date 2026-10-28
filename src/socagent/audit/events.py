@@ -11,7 +11,8 @@ in, and its chain fields (log.py).
     gate.verified     call_id, request_id, approved,
                       reason, check, approver
     approval.decided  request_id, tool, args, decision,
-                      approver, note
+                      approver, note, and from Module 5
+                      the approver's signed decision
     run.ended         status, waiting
 
 The model's text is logged under `claim`, never
@@ -97,4 +98,5 @@ def approval_decided(row: dict) -> None:
         decision=row["decision"],
         approver=row["approver"],
         note=row["note"] or "",
+        signature=row.get("signature") or "",
     )
