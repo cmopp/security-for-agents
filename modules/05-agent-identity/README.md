@@ -108,17 +108,19 @@ deploy/windows/                    # the second account, the agent's venv, the s
 
 `tests/test_identity.py` (21 tests) covers the token, the backends' front door, the broker's refusals, the operator's signature, the checkpoint, and a split-mode run over real HTTP in which the agent's key directory holds only the agent's key. `tests/test_approval.py` gained the `test_5_*` tests for check 5. A ledger row can carry a signature that does not match it in four ways, and each way has its own test: bob signed a row that names alice; alice's signature was copied from another request; alice signed a different call; or the signature was made with a key the attacker created. Its Module 3 test `test_a_forged_approver_is_accepted`, which pinned that module's limit, is now `test_5_a_forged_approver_is_refused`. The whole suite: 184 passed, 1 expected failure (Module 1's negation xfail).
 
-Each safeguard was switched off in a scratch copy of the tests, and the tests that guard it went red:
+Each safeguard was switched off, and the tests that guard it went red. The switch in the first column reruns the row at the `m05-identity` tag (see the [README](../../README.md#switching-a-safeguard-off)); the `redteam/03` to `/05` tests in `test_redteam.py` go red with several rows too, and the table leaves them out:
 
-| Safeguard switched off | Tests that failed |
+| Switch: safeguard switched off | Tests that failed |
 | --- | --- |
-| check 5, the signature | the five `test_5_*` row forgeries, and `test_7` (freshness then falls back to `decided_at`) |
-| the gateway's token check | 9 tests, among them `test_skipping_the_harness_gains_nothing` |
-| spending a token once | `test_a_token_runs_once` |
-| lending the token through a context variable (the token copied into the tool's result instead) | `test_no_token_is_written_into_the_checkpoint` |
-| refusing a replayed signed request | `test_a_signed_request_cannot_be_replayed` |
-| the body hash in a signed request | `test_a_signed_request_covers_its_body_and_op` |
-| `algorithms=["EdDSA"]`, widened to accept `none` and `HS256` | `test_alg_none_is_refused`. `test_hmac_with_the_public_key_is_refused` stayed green: PyJWT 2.15.1 refuses a PEM key as an HMAC secret on its own, and the test's comment says so |
+| `m05.signature`: check 5, the signature | the five `test_5_*` row forgeries, and `test_7` (freshness then falls back to `decided_at`) |
+| `m05.gateway-token`: the gateway's token check | `test_a_backend_runs_nothing_without_a_token`, `test_a_token_runs_once`, `test_an_effect_names_the_token_behind_it`, `test_skipping_the_harness_gains_nothing` |
+| `m05.spend-once`: spending a token once | `test_a_token_runs_once` |
+| `m05.token-in-result`: lending the token through a context variable (the token copied into the tool's result instead) | `test_no_token_is_written_into_the_checkpoint` |
+| `m05.replay`: refusing a replayed signed request | `test_a_signed_request_cannot_be_replayed` |
+| `m05.body-hash`: the body hash in a signed request | `test_a_signed_request_covers_its_body_and_op` |
+| `m05.algorithms`: `algorithms=["EdDSA"]`, replaced by a verifier that lets the token's header pick the algorithm | `test_alg_none_is_refused`. `test_hmac_with_the_public_key_is_refused` stayed green: PyJWT 2.15.1 refuses a PEM key as an HMAC secret on its own, and the test's comment says so |
+
+The gateway row first read "9 tests". That count came from switching off `tokens.verify_access` itself, which every caller shares, so it also counted the tests of the token's own checks (expiry, another key, `alg none`). Switching off only the gateway's call to it gives the four above.
 
 ### Running it, local mode
 

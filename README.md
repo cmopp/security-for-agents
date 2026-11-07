@@ -15,6 +15,27 @@ Each completed module is tagged (`m00-threat-model`, `m01-baseline`, …), and e
 
 Start at [modules/00-threat-model/README.md](modules/00-threat-model/README.md).
 
+## Switching a safeguard off
+
+A test that passes whether or not its safeguard is there proves nothing. So the READMEs of Modules 3 to 6 say, for each safeguard, which tests fail without it. [tests/plugins/switchoff.py](tests/plugins/switchoff.py) reruns each of those claims. It is a pytest plugin: before any test module is imported, it copies `src/` to a temporary folder, makes one exact edit in the copy, and puts the copy first on the import path, for the tests and for every process they start. Nothing in `src/` changes.
+
+```powershell
+.venv\Scripts\python tests\plugins\switchoff.py     # list the switches
+$env:PYTHONPATH = "tests\plugins"
+.venv\Scripts\python -m pytest -p switchoff --switch-off m06.egress
+```
+
+Each switch was written for one tag's code, and refuses to run on code that does not contain its snippet. The plugin lives on `main` only, so to rerun an earlier module's row, check its tag out in a worktree and run the plugin from `main` against it:
+
+```powershell
+git worktree add ..\security-for-agents-m03 m03-approval
+cd ..\security-for-agents-m03
+$env:PYTHONPATH = "src;<repo>\tests\plugins"
+<repo>\.venv\Scripts\python -m pytest -p switchoff --switch-off m03.check-2
+```
+
+Here `<repo>` is this checkout. `src` comes first on `PYTHONPATH` for runs without a switch: the virtual environment's editable install points at this checkout's `src/`, not the worktree's.
+
 ## Status
 
 All seven modules, 0 to 6, are built and tagged. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Modules 3, 4 and 5 each add a dependency, so reinstall from `requirements-lock.txt` when you reach them. Module 5 also sets up a second Windows account for the agent; its [README](modules/05-agent-identity/README.md) walks through it. What the course leaves you with is summed up in [docs/agent-security-controls.md](docs/agent-security-controls.md). This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.

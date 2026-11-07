@@ -87,7 +87,7 @@ The `writer` field is what the writing process says it is. Nothing here can chec
 
 Two kinds of process append to the log: the agent's (in parallel threads, when one model turn makes several calls) and the approver's. Appending reads the last entry and writes the next one chained to it, so two appenders that read the same last entry write two entries with the same `seq`, and the chain forks. `log.locked()` holds two locks: a Python lock for the threads of one process, and an OS file lock (`msvcrt.locking` on Windows, `flock` elsewhere) for other processes. Module 3 made the same point with SQLite's `begin immediate`: a Python lock covers one process only.
 
-Both tests were seen failing the way Module 2 taught. With no lock at all, `test_parallel_appends_keep_one_chain` and `test_two_processes_appending_keep_one_chain` both failed in 3 of 3 runs. With only the Python lock, the thread test passed and the process test failed in 3 of 3.
+Both tests were seen failing the way Module 2 taught. With no lock at all, `test_parallel_appends_keep_one_chain` and `test_two_processes_appending_keep_one_chain` both failed in 3 of 3 runs. With only the Python lock, the thread test passed and the process test failed in 3 of 3. The switches `m04.no-lock` and `m04.python-lock-only` rerun both cases at the `m04-audit` tag (see the [README](../../README.md#switching-a-safeguard-off)); the process test's second process gets the switched-off code too.
 
 ### The anchor
 

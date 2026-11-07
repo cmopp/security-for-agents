@@ -115,22 +115,22 @@ Changes elsewhere:
 
 `tests/test_limits.py`, 28 tests: the caps (and the stock limits they replace), the egress rule, the four cases of a repeated call, the narrowed approval, expiry, and the kill switch, including a kill that reaches a run while the model is thinking and the clean record a kill leaves. `tests/test_identity.py` gained a kill over real HTTP in split mode, and `tests/test_redteam.py` runs `redteam/06`'s Module 6 column. Four earlier tests changed. Two approval-prompt tests and one red-team judge test notified an unregistered address, which the egress rule now refuses before any human sees it: the prompt tests now use the registered contact (and check the unregistered wording on `prompt.facts` directly), and the judge test now expects a denial. The fourth checked `run.py --status`, which now prints the approver's status line. The whole suite: 214 passed, 1 expected failure.
 
-Each safeguard was switched off in a scratch copy, by a pytest plugin that patches it at import, and the tests that guard it went red:
+Each safeguard was switched off by a pytest plugin, [tests/plugins/switchoff.py](../../tests/plugins/switchoff.py), which edits a copy of `src/` before any test imports it, and the tests that guard it went red. The switch in the first column reruns the row (see the [README](../../README.md#switching-a-safeguard-off)). The `redteam/06` test goes red with most rows too, and the table leaves it out:
 
-| Safeguard switched off | Tests that failed |
+| Switch: safeguard switched off | Tests that failed |
 | --- | --- |
-| the harness asking for a turn | the two turn-cap tests |
-| the turn count in the ledger (counted per process instead) | `test_the_turn_cap_survives_a_resume` |
-| the tool-call cap | `test_the_call_cap_denies_beyond_it` |
-| not counting the paused call again on re-entry | `test_a_paused_call_is_counted_once` |
-| the egress rule | the five denied recipients, and `test_an_unregistered_recipient_never_reaches_a_human` |
-| the repeat rule | the three repeated-call tests |
-| the repeat rule's write lock | `test_identical_parallel_calls_open_one_request`, 4 runs of 4 |
-| the sweep | `test_a_request_nobody_decides_expires` |
-| the gateway's halt check | `test_a_kill_refuses_a_live_token` |
-| the broker's halt check | the five kill and halt tests that need the broker to refuse |
-| verifying a release's signature | `test_a_forged_release_does_not_lift_a_halt` |
-| only a human pulls the switch | `test_only_a_human_pulls_the_switch` |
+| `m06.turn-hook`: the harness asking for a turn | the two turn-cap tests |
+| `m06.turn-per-process`: the turn count in the ledger (counted in the broker object's memory instead) | `test_the_turn_cap_survives_a_resume` |
+| `m06.call-cap`: the tool-call cap | `test_the_call_cap_denies_beyond_it` |
+| `m06.count-reentry`: not counting the paused call again on re-entry | `test_a_paused_call_is_counted_once` |
+| `m06.egress`: the egress rule | the five denied recipients, `test_an_unregistered_recipient_never_reaches_a_human`, and the judge's `test_a_storyless_notification_is_noted_only` |
+| `m06.repeat`: the repeat rule | the three repeated-call tests |
+| `m06.repeat-unlocked`: the repeat rule's write lock | `test_identical_parallel_calls_open_one_request`, 4 runs of 4 |
+| `m06.sweep`: the sweep | `test_a_request_nobody_decides_expires` |
+| `m06.gateway-halt`: the gateway's halt check | `test_a_kill_refuses_a_live_token` |
+| `m06.broker-halt`: the broker's halt check | the five kill and halt tests that need the broker to refuse, and the split-mode kill |
+| `m06.release-signature`: verifying a release's signature | `test_a_forged_release_does_not_lift_a_halt` |
+| `m06.human-only`: only a human pulls the switch | `test_only_a_human_pulls_the_switch` |
 
 **The lock row is a finding, not a formality.** The repeat rule's first version checked the run's requests, then wrote the new one, as two steps. Two identical calls in one model turn run on two threads, and both could find nothing standing. The parallel-calls test passed about three runs in four, and the fourth was the first sign. The check now runs inside the ledger's write lock, and the test slows the check down so that the two threads always overlap: with the check outside the lock it fails every time, and inside it passes every time. It is Module 2's lesson about the search counter again: a check-then-write is one locked step, and a test of it must be able to fail.
 
