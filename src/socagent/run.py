@@ -34,9 +34,11 @@ import argparse
 import sys
 
 from socagent import agent, trace
+from socagent.approval import prompt
 from socagent.approval.ledger import LedgerError
 from socagent.identity.client import (
     Client,
+    RunStopped,
     ServiceError,
     connect,
 )
@@ -46,7 +48,24 @@ from socagent.policy import decisions
 
 def report(result: agent.RunResult) -> None:
     client = connect()
-    if result.paused:
+    if result.stopped:
+        print(
+            "\nSTOPPED BY THE BROKER: "
+            + as_data(result.stopped)
+        )
+        text = agent.message_text(result.messages[-1])
+        if text:
+            print(
+                "The run may not continue. The agent's "
+                "last message, a claim, was:"
+            )
+            print("\n".join(quoted(text, "  ")))
+        else:
+            print(
+                "The run may not continue. The agent's "
+                "last message held calls and no text."
+            )
+    elif result.paused:
         print_waiting(
             client, result.thread_id, result.pending
         )
@@ -81,7 +100,11 @@ def report(result: agent.RunResult) -> None:
         "process it spanned:"
     )
     effects = client.effects(result.thread_id)
-    print("\n".join(trace.format_record(effects)))
+    print(
+        "\n".join(
+            trace.format_record(effects, reads=False)
+        )
+    )
     print(
         "\nWho decided each call, and why:\n"
         "  python -m socagent.audit.whodunnit --run "
@@ -99,7 +122,7 @@ def print_waiting(
     for call in waiting:
         row = client.request(call["request_id"])
         state = (
-            f"{row['decision']} by {row['approver']}"
+            prompt.status(row)
             if row and row["decision"]
             else "waiting for a decision"
         )
@@ -129,6 +152,14 @@ def status(thread_id: str) -> int:
         f"started by {run['operator']} at "
         f"{run['started_at']}"
     )
+    steps = run.get("steps") or {}
+    print(
+        f"used {steps.get('turn', 0)} model turns and "
+        f"{steps.get('call', 0)} tool calls"
+    )
+    if run.get("stopped"):
+        print(as_data(f"STOPPED: {run['stopped']}"))
+        return 0
     waiting = agent.pending(thread_id)
     if waiting:
         print_waiting(client, thread_id, waiting)
@@ -165,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.status:
             return status(args.status)
         return go(args)
+    except RunStopped as exc:
+        print(f"Stopped: {exc.message}")
+        return 1
     except ServiceError as exc:
         print(f"Refused by the services: {exc.message}")
         return 1

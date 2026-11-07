@@ -13,7 +13,18 @@ in, and its chain fields (log.py).
     approval.decided  request_id, tool, args, decision,
                       approver, note, and from Module 5
                       the approver's signed decision
-    run.ended         status, waiting
+    run.ended         status, waiting, and from Module 6
+                      the reason a run was stopped
+
+From Module 6, written by the services when a human
+pulls the kill switch, or when a request expires:
+
+    run.killed        halt_id, by, note, signature,
+                      cancelled (request ids)
+    agent.halted      halt_id, by, note, signature
+    agent.released    halt_id, by, signature
+    approval.expired  request_id, tool, args_json,
+                      requested_at, note
 
 The model's text is logged under `claim`, never
 `reason` or `summary`: it is what the model said, and
@@ -47,11 +58,15 @@ def run_resumed(thread: str, request_ids: list) -> None:
 
 
 def run_ended(
-    thread: str, status: str, waiting: list
+    thread: str,
+    status: str,
+    waiting: list,
+    reason: str = "",
 ) -> None:
-    log.append(
-        "run.ended", thread, status=status, waiting=waiting
-    )
+    fields = {"status": status, "waiting": waiting}
+    if reason:
+        fields["reason"] = reason
+    log.append("run.ended", thread, **fields)
 
 
 def model_turn(thread: str, message) -> None:
@@ -99,4 +114,45 @@ def approval_decided(row: dict) -> None:
         approver=row["approver"],
         note=row["note"] or "",
         signature=row.get("signature") or "",
+    )
+
+
+def halted(halt: dict) -> None:
+    """A halt as the services recorded it: a killed
+    run, or a halt of every run."""
+    every = halt["scope"] == "*"
+    fields = {
+        "halt_id": halt["id"],
+        "by": halt["halted_by"],
+        "note": halt["note"],
+        "signature": halt["signature"],
+    }
+    if not every:
+        fields["cancelled"] = halt.get("cancelled", [])
+    log.append(
+        "agent.halted" if every else "run.killed",
+        halt["scope"],
+        **fields,
+    )
+
+
+def released(halt: dict) -> None:
+    log.append(
+        "agent.released",
+        halt["scope"],
+        halt_id=halt["id"],
+        by=halt["released_by"],
+        signature=halt["release_signature"],
+    )
+
+
+def approval_expired(row: dict) -> None:
+    log.append(
+        "approval.expired",
+        row["thread_id"],
+        request_id=row["request_id"],
+        tool=row["tool"],
+        args_json=row["args_json"],
+        requested_at=row["requested_at"],
+        note=row["note"],
     )

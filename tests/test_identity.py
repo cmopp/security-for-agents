@@ -516,3 +516,28 @@ def test_split_mode_end_to_end(split):
     from socagent.audit import anchor, log
 
     assert anchor.heads()[-1].seq == log.read()[-1]["seq"]
+
+
+def test_split_mode_a_kill_ends_the_run(split):
+    # Module 6. The kill is signed on the human's side;
+    # the agent learns of it from the 410 its next
+    # request gets, over HTTP, and ends the run.
+    url, services_keys = split
+    as_human(OPERATOR, url, services_keys).open_run(
+        "ALT-1002", "t1"
+    )
+    result = agent.start(
+        thread_id="t1",
+        model=ScriptedModel(
+            responses=[turn("", isolate())]
+        ),
+    )
+    assert result.paused
+    as_human(OPERATOR, url, services_keys).kill(
+        "t1", "wrong alert"
+    )
+    after = agent.resume(
+        "t1", None, ScriptedModel(responses=[])
+    )
+    assert "killed by carlos" in after.stopped
+    assert connect().effects("t1") == []

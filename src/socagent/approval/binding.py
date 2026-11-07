@@ -49,7 +49,7 @@ def binding(tool: str, args: dict) -> str:
 
 
 def request_id_for(
-    thread_id: str, tool: str, args: dict
+    thread_id: str, call_id: str, tool: str, args: dict
 ) -> str:
     """A deterministic id for one call on one run.
 
@@ -58,11 +58,19 @@ def request_id_for(
     random id would open a new request on every resume;
     this one finds the request already on record.
 
-    The consequence: a later identical call on the same
-    run maps to the same request, even after it was
-    denied or spent. COURSE-PLAN.md §5 (Module 6,
-    "owed") keeps that question open on purpose.
+    Up to Module 5 the id was made of the run and the
+    binding alone, so a later identical call mapped to
+    the same request, even after it was denied, spent
+    or expired, and the run paused on a request nobody
+    could answer. From Module 6 the model's call id is
+    part of it: the paused call, re-entering with its
+    own id, finds its request, and a new call opens a
+    new one. Whether an identical new call may open one
+    is the broker's rule (identity/broker.py,
+    `repeat()`), not an accident of this hash.
     """
-    text = f"{thread_id}\n{binding(tool, args)}"
+    text = (
+        f"{thread_id}\n{call_id}\n{binding(tool, args)}"
+    )
     digest = hashlib.sha256(text.encode()).hexdigest()
     return f"APR-{digest[:12]}"

@@ -46,6 +46,16 @@ class ServiceError(RuntimeError):
         self.message = message
 
 
+class RunStopped(ServiceError):
+    """The broker says the run may not continue: it was
+    killed, every run is halted, or it is out of model
+    turns (Module 6, status 410). The harness ends the
+    run, rather than handing the model a refusal."""
+
+
+STOPPED = 410
+
+
 def services_url() -> str:
     return os.environ.get(SERVICES_URL_ENV, "").rstrip("/")
 
@@ -108,6 +118,10 @@ class Client:
         status, reply = self.send(
             f"/broker/{op}", payload, {}
         )
+        if status == STOPPED:
+            raise RunStopped(
+                status, str(reply.get("error"))
+            )
         if status != 200:
             raise ServiceError(
                 status, str(reply.get("error"))
@@ -153,6 +167,7 @@ class Client:
         tool: str,
         args: dict,
         rationale: str = "",
+        call_id: str = "",
     ) -> dict:
         return self.broker(
             "decide",
@@ -161,6 +176,7 @@ class Client:
                 "tool": tool,
                 "args": args,
                 "rationale": rationale,
+                "call_id": call_id,
             },
         )
 
@@ -170,6 +186,7 @@ class Client:
         tool: str,
         args: dict,
         request_id: str,
+        call_id: str = "",
     ) -> dict:
         return self.broker(
             "redeem",
@@ -178,6 +195,7 @@ class Client:
                 "tool": tool,
                 "args": args,
                 "request_id": request_id,
+                "call_id": call_id,
             },
         )
 
@@ -236,6 +254,40 @@ class Client:
         return self.broker(
             "effects", {"thread_id": thread_id}
         )["effects"]
+
+    # Module 6
+
+    def turn(self, thread_id: str) -> dict:
+        return self.broker(
+            "turn", {"thread_id": thread_id}
+        )
+
+    def kill(self, thread_id: str, note: str) -> dict:
+        """Kill one run, signing as this principal."""
+        return self.switch("kill", thread_id, note)
+
+    def halt(self, note: str) -> dict:
+        """Halt every run, signing as this principal."""
+        return self.switch("halt", "*", note)
+
+    def switch(self, op: str, scope: str, note: str):
+        signed = tokens.sign_halt(
+            self.key, self.principal, "halt", scope, note
+        )
+        return self.broker(op, {"signed": signed})
+
+    def release(self, halt_id: int) -> dict:
+        signed = tokens.sign_halt(
+            self.key,
+            self.principal,
+            "release",
+            "*",
+            halt_id=halt_id,
+        )
+        return self.broker("release", {"signed": signed})
+
+    def halts(self) -> list[dict]:
+        return self.broker("halts", {})["halts"]
 
 
 def connect(

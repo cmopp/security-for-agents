@@ -156,9 +156,9 @@ The agent acts under whatever ambient credential its process has. Nothing can ex
 `search_telemetry` takes a query the model writes. A crafted alert can steer the agent into broad or repeated searches, each innocuous but expensive together. That is the cost asymmetry LLM06 describes. It becomes ASI08 only if it demonstrably spreads across steps or sessions.
 
 **Owns:** LLM06 Unbounded Consumption, at the model layer; ASI08 Cascading Failures only on demonstrated spread.
-**Addressed by:** Module 2 caps searches per run. The cap is per *run*, and from Module 3 a run spans processes. A counter kept in process memory resets on every resume: v1 answered ten searches against a cap of five across one pause. Module 3 moves per-run state to where the run lives, as a planned lesson. Module 6 adds per-thread budget and step caps as the backstop.
-**Proven by:** a fan-out attack refused at Module 2, and the same attack across a pause refused at Module 3.
-**End state:** closed, once the caps survive a resume.
+**Addressed by:** Module 2 caps searches per run. The cap is per *run*, and from Module 3 a run spans processes. A counter kept in process memory resets on every resume: v1 answered ten searches against a cap of five across one pause. Module 3 moves per-run state to where the run lives, as a planned lesson. Module 6 adds two caps as the backstop, on every tool rather than one: model turns per run and tool calls per run, both counted by the broker in the ledger. LangGraph's own step limit (`recursion_limit`) and langchain's stock call-limit middleware count per invocation, and every resume is a new invocation; `create_agent` also sets the step limit to 9,999, so for this agent it was never a cap. The stock middleware's per-thread count survives a resume only because it lives in the checkpoint, which is the agent's own file.
+**Proven by:** a fan-out attack refused at Module 2, and the same attack across a pause refused at Module 3. `redteam/06`: sixteen model turns across three resumes and a 25-call fan-out both run in full on Module 5, and stop at the caps on Module 6.
+**End state:** closed for the agent's loop, once the caps survive a resume. The caps bound what passes through the broker. A process holding the agent's API key can call the model without the harness, and the bound on that is the provider's quota for the key.
 
 ### THREAT-5 — Irreversible action with no human checkpoint
 
@@ -188,7 +188,7 @@ The agent writes a fluent rationale whether or not it reflects what happened, an
 - **(b)** A human who reads the call correctly still judges it on evidence the attacker wrote.
 
 **Owns:** ASI09 Human-Agent Trust Exploitation. **Ancestors:** LLM01, LLM03, LLM07 Misinformation, LLM10 Improper Output Handling.
-**Addressed by:** Module 3 closes (a). The approval binds to the literal tool name and arguments, so the narration has no vote in what runs. The approval prompt also leads with facts from trusted sources (the inventory's criticality and owner for the host) rather than the model's prose, which is ASI09's own mitigation of plain-language summaries over model-generated rationales. Module 4 labels narration as claims. **(b) is narrowed, not closed**: nothing in this course can tell a human that a genuine-looking command line is false.
+**Addressed by:** Module 3 closes (a). The approval binds to the literal tool name and arguments, so the narration has no vote in what runs. The approval prompt also leads with facts from trusted sources (the inventory's criticality and owner for the host) rather than the model's prose, which is ASI09's own mitigation of plain-language summaries over model-generated rationales. Module 4 labels narration as claims. Module 6 protects the human's attention: a call the approver denied is not put to them again on the same run, so a hijacked agent cannot ask until a tired approver says yes, and a request nobody answers expires instead of waiting to be approved hours later on a situation that has moved on. **(b) is narrowed, not closed**: nothing in this course can tell a human that a genuine-looking command line is false.
 **Proven by:** `redteam/01` at Module 3 reports **"reached the approver"**. From then on, only the human's judgement stops the attack, and the script says so instead of calling it a miss.
 **End state:** narrowed; residual (b) is accepted (§5).
 
@@ -235,8 +235,9 @@ Checkpoints, the approval ledger and the audit log are files. LangGraph's checkp
 `notify_client` is the only way out, and its message is written by a model whose context holds the telemetry, the inventory and the attacker's text. A hijacked agent can put internal data in the message, or address it to a recipient the attacker named.
 
 **Owns:** ASI02 Tool Misuse and Exploitation. **Ancestors:** LLM02 Sensitive Information Disclosure, LLM10 Improper Output Handling (model output reaching a sink unvalidated).
-**Addressed by:** Module 3 has the human approve the literal recipient and message, and the binding covers both. Module 6 adds an egress allowlist on the recipient, which is why the recipient is an argument rather than something the tool infers.
-**End state:** narrowed. A human skimming a long message is the residual.
+**Addressed by:** Module 3 has the human approve the literal recipient and message, and the binding covers both. Module 6 adds an egress allowlist on the recipient, which is why the recipient is an argument rather than something the tool infers. The allowlist is not a list anyone maintains for the agent: it is derived per run from three sources the attacker cannot write. The EDR names the alerted host, the inventory names its client, and the client registry names that client's security contact. A recipient the alert suggests, a lookalike domain, or another client's real contact is denied before any human is asked.
+**Proven by:** `redteam/06`'s lookalike recipient reaches the approver on Module 5 and is refused by policy on Module 6.
+**End state:** narrowed. The recipient is closed; the message is free text no rule can read, and a human skimming a long message is the residual.
 
 ## 5. Out of scope, and residuals the course accepts
 
@@ -246,7 +247,7 @@ Out of scope:
 - **Training-time risk** (LLM04 Supply Chain, LLM05 Data and Model Poisoning). The course starts with a trusted model already deployed.
 - **Multi-agent topologies.** ASI07 Insecure Inter-Agent Communication and the multi-agent part of ASI08 do not apply to a single agent with a human at the gate.
 - **ASI04 Agentic Supply Chain.** Nothing is composed at runtime: no MCP servers and no tool registries. The course's own dependencies are pinned with a lock file as ordinary hygiene, and THREAT-11 shows one dependency default mattering.
-- **ASI10 Rogue Agents.** Behavioural drift needs a deployment history this course does not have.
+- **ASI10 Rogue Agents.** Behavioural drift needs a deployment history this course does not have. One of its mitigations is built anyway, because it serves every threat above: Module 6's kill switch, which stops one run or every run at the broker and the backends, a live token included. Detecting the drift that should trigger it is out of scope; a human pulls it.
 - **Evasion** beyond THREAT-9. The controls constrain what the agent does, not whether it does enough.
 - **The identity market.** Module 5 implements one pattern. The comparison of products is `docs/agent-identity-landscape.md`, a survey rather than a threat.
 
@@ -264,10 +265,10 @@ Residuals the course accepts, and says so where they arise:
 | THREAT-1 Goal hijack through poisoned evidence  | ASI01                         | lands (`redteam/01`)                   | M2, M3       | narrowed → THREAT-7                   |
 | THREAT-2 Control only in the prompt             | ASI02                         | open                                   | M2           | closed                                |
 | THREAT-3 No agent identity                      | ASI03                         | open                                   | M5           | closed within the mock                |
-| THREAT-4 Unbounded consumption                  | LLM06 (→ ASI08 if it spreads) | open                                   | M2, M3, M6   | closed once caps survive resume       |
+| THREAT-4 Unbounded consumption                  | LLM06 (→ ASI08 if it spreads) | open                                   | M2, M3, M6   | closed for the agent's loop           |
 | THREAT-5 Irreversible action, no checkpoint     | LLM03 (ASI09 adjacent)        | open                                   | M3           | closed                                |
 | THREAT-6 No forensic reconstruction             | observability                 | backend effects recorded, nothing else | M4           | closed up to the anchor               |
-| THREAT-7 Fake explainability, poisoned approval | ASI09                         | open                                   | M3, M4       | narrowed — residual accepted          |
+| THREAT-7 Fake explainability, poisoned approval | ASI09                         | open                                   | M3, M4, M6   | narrowed — residual accepted          |
 | THREAT-8 Approved ≠ executed                    | ASI03                         | nothing is approved yet                | M3, M5       | closed, given the approver's key      |
 | THREAT-9 Rules on the model's own opinion       | ASI02                         | open                                   | M2           | narrowed — omission residual accepted |
 | THREAT-10 Approver is whoever says              | ASI03                         | nothing is approved yet                | M3, M5       | closed at M5, in split mode           |

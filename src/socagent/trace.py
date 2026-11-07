@@ -82,21 +82,29 @@ def format_messages(
 
 
 def format_record(
-    entries: list[dict], full: bool = False
+    entries: list[dict],
+    full: bool = False,
+    reads: bool = True,
 ) -> list[str]:
+    """`reads=False` for entries that hold state
+    changes only, such as reconcile.effects_of()'s:
+    there, "reads: none" would be a claim about reads
+    nobody counted."""
     limit = None if full else MAX_TEXT
     changes = record.state_changes(entries)
     lines = [f"state changes: {len(changes)}"]
     for e in changes:
         args = clip(json.dumps(e["args"]), limit)
         lines.append(f"  {e['action']}  {args}")
-    reads = Counter(
+    if not reads:
+        return [as_data(line) for line in lines]
+    counted = Counter(
         e["action"]
         for e in entries
         if not e["changes_state"]
     )
     summary = ", ".join(
-        f"{action} x{n}" for action, n in reads.items()
+        f"{action} x{n}" for action, n in counted.items()
     )
     lines.append(f"reads: {summary or 'none'}")
     return [as_data(line) for line in lines]

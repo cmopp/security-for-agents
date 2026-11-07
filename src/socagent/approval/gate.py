@@ -49,7 +49,7 @@ from langgraph.types import interrupt
 
 from socagent.approval import identity
 from socagent.approval.binding import binding
-from socagent.approval.ledger import Ledger
+from socagent.approval.ledger import BROKER_SET, Ledger
 
 # The checks verify() applies, in order. The count in
 # modules/05-agent-identity/README.md is this tuple's
@@ -102,7 +102,11 @@ class ApprovalGate:
         self.thread_id = thread_id
 
     def wait(
-        self, tool: str, args: dict, request_id: str
+        self,
+        tool: str,
+        args: dict,
+        request_id: str,
+        call_id: str = "",
     ) -> tuple[GateResult, str | None]:
         """Pause the run, and on resume ask the broker
         to verify. Returns the verdict and, if the call
@@ -118,7 +122,7 @@ class ApprovalGate:
         if isinstance(answer, dict):
             named = str(answer.get("request_id") or "")
         reply = self.client.redeem(
-            self.thread_id, tool, args, named
+            self.thread_id, tool, args, named, call_id
         )
         return (
             GateResult(**reply["result"]),
@@ -134,6 +138,7 @@ def verify(
     tool: str,
     args: dict,
     named: str,
+    call_id: str = "",
     require_signature: bool = True,
 ) -> GateResult:
     """The eight checks of CHECKS, in that order, run
@@ -141,6 +146,13 @@ def verify(
     refused for any other reason leaves the approval
     unspent. `principals` is the registry the
     approver's signature is checked against.
+
+    `call_id` is the model's id for the paused call.
+    None of the eight checks reads it: what an approval
+    covers is the call's binding (check 3), never an
+    id. It is passed so that redteam/03's id-trusting
+    design, swapped in for this function, can find the
+    request its call opened.
 
     `require_signature=False` is Module 3's gate:
     check 5 is skipped, and the approver and the
@@ -192,6 +204,12 @@ def verify(
     # 4. Approved.
     if row["decision"] != "approved":
         state = row["decision"] or "undecided"
+        # Two states no human wrote (Module 6): the
+        # broker sets them, with the reason in `note`.
+        if state in BROKER_SET:
+            return refused(
+                4, f"{named} is {state}: {row['note']}"
+            )
         return refused(
             4,
             f"{named} is {state}",

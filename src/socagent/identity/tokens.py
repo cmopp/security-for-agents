@@ -1,5 +1,5 @@
-"""Three signed things, all JWTs signed with Ed25519
-(`EdDSA`).
+"""Four signed things, all JWTs signed with Ed25519
+(`EdDSA`). The fourth arrived with Module 6.
 
 1. **Access tokens**, minted by the broker, presented
    to a backend. One token authorises one call: this
@@ -25,6 +25,12 @@
    An approval is no longer a row anyone who can open
    the ledger can write; it is a statement only the
    approver's key can make.
+
+4. **Halts**, signed by a human: the kill switch, for
+   one run or every run, and the release of a halt of
+   every run. The audit log carries them, so who
+   stopped the agent, and who let it go again, is a
+   signed statement and not a column.
 
 Verification pins the algorithm. A verifier that let
 the token's own header choose would accept `none`, or
@@ -266,4 +272,50 @@ def read_decision(token: str, principals: dict) -> dict:
     )
     if claims.get("typ") != "approval-decision":
         raise TokenError("not an approval decision")
+    return claims
+
+
+# 4. Halts (Module 6)
+
+
+def sign_halt(
+    key,
+    human: str,
+    action: str,
+    scope: str,
+    note: str = "",
+    halt_id: int | None = None,
+) -> str:
+    """A human's kill switch: `action` is "halt", of
+    a run (`scope` its thread id) or of every run
+    (`scope` "*"), or "release" of halt `halt_id`."""
+    claims = {
+        "iss": human,
+        "aud": BROKER,
+        "typ": f"switch-{action}",
+        "scope": scope,
+        "note": note,
+        "iat": int(time.time()),
+    }
+    if halt_id is not None:
+        claims["halt_id"] = halt_id
+    return jwt.encode(claims, key, ALGORITHM)
+
+
+def read_halt(
+    token: str, principals: dict, action: str
+) -> dict:
+    """The claims of a halt or release signed by a
+    registered human."""
+    issuer = unverified_issuer(token)
+    holder = principals.get(issuer)
+    if holder is None or holder.kind != "human":
+        raise TokenError(
+            f"{issuer!r} is not a registered human"
+        )
+    claims = decode(
+        token, holder.public_key, BROKER, ["iat", "scope"]
+    )
+    if claims.get("typ") != f"switch-{action}":
+        raise TokenError(f"not a signed {action}")
     return claims

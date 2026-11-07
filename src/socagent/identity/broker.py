@@ -36,11 +36,29 @@ checks the signature before any of these run):
                      Module 4 witness
     run, request, requests, effects
                      read-only, for status and reports
+
+Module 6 bounds what a run can do once every check
+above has been passed, or misused. The broker is where
+those bounds go, because every call passes through it:
+
+    turn             the agent asks before each model
+                     call; the run stops at its cap
+    kill             a human stops one run, by signature
+    halt, release    a human stops every run, and lets
+                     them go again
+    halts            read-only, for the kill switch's
+                     status
+
+and `decide` gains three rules of its own: a cap on the
+tool calls of a run, an egress allowlist (a policy rule,
+policy/engine.py), and no second request for a call
+that a human already answered (`repeat()`). A request
+nobody decides in time expires (`sweep()`).
 """
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from socagent.approval import gate, identity
 from socagent.approval.binding import (
@@ -48,11 +66,12 @@ from socagent.approval.binding import (
     request_id_for,
 )
 from socagent.approval.ledger import (
+    EVERY_RUN,
     Ledger,
     LedgerError,
     new_thread_id,
 )
-from socagent.audit import anchor
+from socagent.audit import anchor, events
 from socagent.identity import keys, tokens
 from socagent.policy.config import Policy, Verdict
 from socagent.policy.engine import PolicyEngine
@@ -62,6 +81,14 @@ class Refused(PermissionError):
     """The broker will not do what was asked. The
     message says why, and is safe to show the
     caller."""
+
+
+class Stopped(Refused):
+    """The run may not continue at all: it was killed,
+    every run is halted, or it is out of model turns
+    (Module 6). The agent's harness ends the run on
+    this answer, where a Refused call only becomes a
+    refusal the model reads."""
 
 
 class Broker:
@@ -82,6 +109,9 @@ class Broker:
         self.rules = rules
         self.ttl = timedelta(
             minutes=policy.approval_ttl_minutes
+        )
+        self.pending_ttl = timedelta(
+            minutes=policy.pending_ttl_minutes
         )
 
     def kind(self, name: str) -> str:
@@ -138,6 +168,7 @@ class Broker:
         thread_id = body.get("thread_id") or (
             new_thread_id()
         )
+        self.live(thread_id)
         alert_id = str(body.get("alert_id") or "")
         if not alert_id:
             raise Refused("a run needs an alert id")
@@ -156,11 +187,34 @@ class Broker:
         thread_id = str(body["thread_id"])
         tool = str(body["tool"])
         args = body["args"]
+        call_id = str(body.get("call_id") or "")
         if not isinstance(args, dict):
             raise Refused("args must be an object")
-        decision = self.engine(thread_id).evaluate(
-            tool, args
+        self.live(thread_id)
+        engine = self.engine(thread_id)
+        request_id = request_id_for(
+            thread_id, call_id, tool, args
         )
+        # A paused call re-entering on resume finds its
+        # own request, and was counted when it first
+        # asked. Every other call counts, whatever its
+        # verdict: a model that keeps proposing denied
+        # calls is spending the run's budget too.
+        reentry = self.ledger.request(request_id)
+        if reentry is None:
+            cap = self.policy.tool_calls_per_run
+            if self.ledger.take_step(
+                thread_id, "call", cap
+            ) is None:
+                return {
+                    "verdict": Verdict.DENY.value,
+                    "reason": (
+                        f"tool-call cap reached: {cap} "
+                        "per run. Nothing more runs on "
+                        "this run; end it."
+                    ),
+                }
+        decision = engine.evaluate(tool, args)
         answer = {
             "verdict": decision.verdict.value,
             "reason": decision.reason,
@@ -170,10 +224,10 @@ class Broker:
                 caller, thread_id, tool, args
             )
         elif decision.verdict is Verdict.ASK:
-            request_id = request_id_for(
-                thread_id, tool, args
-            )
-            self.ledger.record_request(
+            # A new call may not open a request while
+            # an identical one stands; the check and
+            # the insert are one locked write.
+            earlier = self.ledger.record_request(
                 request_id,
                 thread_id,
                 tool,
@@ -181,7 +235,17 @@ class Broker:
                 decision.reason,
                 str(body.get("rationale") or ""),
                 requested_by=caller,
+                unless=None
+                if reentry
+                else lambda rows: self.repeat(
+                    rows, tool, args
+                ),
             )
+            if earlier:
+                return {
+                    "verdict": Verdict.DENY.value,
+                    "reason": earlier,
+                }
             answer["request_id"] = request_id
         return answer
 
@@ -193,6 +257,7 @@ class Broker:
         tool = str(body["tool"])
         args = body["args"]
         named = str(body.get("request_id") or "")
+        self.live(thread_id)
         result = gate.verify(
             self.ledger,
             self.principals,
@@ -201,6 +266,7 @@ class Broker:
             tool,
             args,
             named,
+            call_id=str(body.get("call_id") or ""),
         )
         answer = {"result": result.as_dict()}
         if result.approved:
@@ -272,9 +338,17 @@ class Broker:
         return head.__dict__
 
     def run(self, caller: str, body: dict) -> dict:
-        return {
-            "run": self.ledger.run(str(body["thread_id"]))
-        }
+        """The run, with what Module 6 adds to its
+        status: why it may not continue, if it may
+        not, and the turns and calls it has used."""
+        thread_id = str(body["thread_id"])
+        run = self.ledger.run(thread_id)
+        if run is not None:
+            run["stopped"] = self.halt_reason(thread_id)
+            run["steps"] = self.ledger.step_counts(
+                thread_id
+            )
+        return {"run": run}
 
     def request(self, caller: str, body: dict) -> dict:
         return {
@@ -301,6 +375,277 @@ class Broker:
         }
 
 
+    # Module 6: the blast radius
+
+    def turn(self, caller: str, body: dict) -> dict:
+        """Count one model turn of the run, before the
+        harness calls the model. Past the cap the run
+        stops: a model that cannot be asked cannot
+        decide anything more.
+
+        The count is the broker's, per run, so it
+        survives a resume. LangGraph's own step limit
+        (`recursion_limit`) and langchain's stock
+        model-call limit count per invocation, and
+        every resume of a paused run is a new one
+        (modules/06-capstone/README.md)."""
+        self.require(
+            caller, keys.AGENT, "take a model turn"
+        )
+        thread_id = str(body["thread_id"])
+        self.live(thread_id)
+        cap = self.policy.model_turns_per_run
+        n = self.ledger.take_step(thread_id, "turn", cap)
+        if n is None:
+            raise Stopped(
+                f"model-turn cap reached: {cap} turns "
+                "per run"
+            )
+        return {"turn": n, "cap": cap}
+
+    def repeat(
+        self, rows: list[dict], tool: str, args: dict
+    ) -> str | None:
+        """Why a new ask-tier call may not open a
+        request, given the run's requests (`rows`), or
+        None if it may. The ledger calls it under its
+        write lock (Ledger.record_request).
+
+        The call is identical to one this run already
+        put to a human, and that request is still
+        standing: denied, run, waiting, or approved
+        and not yet run. A human's no stands for the
+        run; asking again until someone says yes is the
+        approval fatigue ASI09 describes, and the
+        operator's way past a no is a new run. A call
+        runs once per run. An identical call whose
+        request expired, undecided or unused, may ask
+        again: nobody has answered it."""
+        wanted = binding(tool, args)
+        for row in rows:
+            shown = json.loads(row["args_json"])
+            if binding(row["tool"], shown) != wanted:
+                continue
+            rid = row["request_id"]
+            if row["decision"] == "denied":
+                note = (
+                    f' Their note: "{row["note"]}".'
+                    if row["note"]
+                    else ""
+                )
+                return (
+                    f"an identical call on this run was "
+                    f"denied by {row['approver']} "
+                    f"({rid}), and a human's answer "
+                    f"stands for the run.{note} Propose "
+                    "a different call if the situation "
+                    "calls for one."
+                )
+            if row["spent_at"]:
+                return (
+                    f"an identical call already ran on "
+                    f"this run ({rid}, approved by "
+                    f"{row['approver']}): a call runs "
+                    "once per run"
+                )
+            if row["decision"] is None:
+                return (
+                    f"an identical call is already "
+                    f"waiting for a human ({rid})"
+                )
+            if row["decision"] == "approved" and (
+                not self.stale(row)
+            ):
+                return (
+                    f"an identical call was approved "
+                    f"({rid}) and has not run yet"
+                )
+        return None
+
+    def stale(self, row: dict) -> bool:
+        """Whether an approved row is past its TTL.
+        Read from the row's `decided_at`: it decides
+        only whether an identical call may ask a human
+        again, never whether anything runs."""
+        try:
+            decided = datetime.fromisoformat(
+                str(row["decided_at"])
+            )
+        except ValueError:
+            return True
+        return datetime.now(timezone.utc) - decided > (
+            self.ttl
+        )
+
+    def sweep(self) -> None:
+        """Expire every request nobody decided within
+        the pending TTL. Run before every operation,
+        so whoever looks next, the approver or the
+        resuming run, finds it expired. Each expiry
+        goes on the audit log, anchored."""
+        before = (
+            datetime.now(timezone.utc) - self.pending_ttl
+        ).isoformat(timespec="seconds")
+        minutes = self.policy.pending_ttl_minutes
+        rows = self.ledger.expire_pending(
+            before,
+            f"nobody decided it within {minutes} "
+            "minutes, and the call did not run",
+        )
+        for row in rows:
+            events.approval_expired(row)
+        if rows:
+            anchor.seal()
+
+    def halt_reason(self, thread_id: str) -> str:
+        """Why `thread_id` may not continue, from the
+        halts in force, or "" if it may.
+
+        A halt counts whatever its signature says: a
+        forged halt can only stop things. A release
+        counts only if it verifies as the signed
+        release of that halt by a registered human, so
+        a row edited to look released is still in
+        force."""
+        for halt in self.ledger.halts(thread_id):
+            if halt["released_at"] and self.released(
+                halt
+            ):
+                continue
+            if halt["scope"] == EVERY_RUN:
+                return (
+                    f"every run is halted, by "
+                    f"{halt['halted_by']} at "
+                    f"{halt['halted_at']}: {halt['note']}"
+                )
+            return (
+                f"run {thread_id} was killed by "
+                f"{halt['halted_by']} at "
+                f"{halt['halted_at']}: {halt['note']}"
+            )
+        return ""
+
+    def released(self, halt: dict) -> bool:
+        try:
+            claims = tokens.read_halt(
+                halt["release_signature"] or "",
+                self.principals,
+                "release",
+            )
+        except tokens.TokenError:
+            return False
+        return (
+            claims.get("halt_id") == halt["id"]
+            and claims["iss"] == halt["released_by"]
+        )
+
+    def live(self, thread_id: str) -> None:
+        reason = self.halt_reason(thread_id)
+        if reason:
+            raise Stopped(reason)
+
+    def switch(
+        self, caller: str, body: dict, action: str
+    ) -> dict:
+        """The claims of the caller's own signed halt
+        or release."""
+        self.require(caller, keys.HUMAN, f"{action} runs")
+        try:
+            claims = tokens.read_halt(
+                str(body.get("signed") or ""),
+                self.principals,
+                action,
+            )
+        except tokens.TokenError as exc:
+            raise Refused(
+                f"the {action} does not verify: {exc}"
+            ) from None
+        if claims["iss"] != caller:
+            raise Refused(
+                f"signed by {claims['iss']!r} and sent "
+                f"by {caller!r}"
+            )
+        return claims
+
+    def kill(self, caller: str, body: dict) -> dict:
+        """Stop one run, for good. Its waiting requests
+        are cancelled, the broker refuses it everything
+        from now on, and the backends refuse any token
+        minted for it, a live one included."""
+        claims = self.switch(caller, body, "halt")
+        scope = claims["scope"]
+        if scope == EVERY_RUN:
+            raise Refused(
+                "a kill names one run; to stop every "
+                "run, halt"
+            )
+        if self.ledger.run(scope) is None:
+            raise Refused(f"no run {scope!r}")
+        if any(
+            h["scope"] == scope
+            for h in self.ledger.halts(scope)
+        ):
+            raise Refused(f"run {scope} is already killed")
+        return self.record_halt(caller, claims, body)
+
+    def halt(self, caller: str, body: dict) -> dict:
+        """Stop every run, and the opening of new ones,
+        until a human releases the halt."""
+        claims = self.switch(caller, body, "halt")
+        if claims["scope"] != EVERY_RUN:
+            raise Refused(
+                "a halt covers every run; to stop one "
+                "run, kill it"
+            )
+        return self.record_halt(caller, claims, body)
+
+    def record_halt(self, caller, claims, body) -> dict:
+        halt = self.ledger.halt(
+            claims["scope"],
+            caller,
+            str(claims.get("note") or ""),
+            str(body["signed"]),
+        )
+        events.halted(halt)
+        anchor.seal()
+        return halt
+
+    def release(self, caller: str, body: dict) -> dict:
+        """Lift a halt of every run. A killed run stays
+        killed: what it was doing is over, and the
+        operator opens a new run."""
+        claims = self.switch(caller, body, "release")
+        halt_id = claims.get("halt_id")
+        found = [
+            h
+            for h in self.ledger.halts()
+            if h["id"] == halt_id
+        ]
+        if not found or found[0]["scope"] != EVERY_RUN:
+            raise Refused(
+                f"no halt of every run with id "
+                f"{halt_id!r}; a killed run is not "
+                "released"
+            )
+        try:
+            halt = self.ledger.release(
+                halt_id, caller, str(body["signed"])
+            )
+        except LedgerError as exc:
+            raise Refused(str(exc)) from None
+        events.released(halt)
+        anchor.seal()
+        return halt
+
+    def halts(self, caller: str, body: dict) -> dict:
+        found = self.ledger.halts()
+        for halt in found:
+            halt["in_force"] = not (
+                halt["released_at"] and self.released(halt)
+            )
+        return {"halts": found}
+
+
 OPERATIONS = (
     "open_run",
     "decide",
@@ -311,6 +656,11 @@ OPERATIONS = (
     "request",
     "requests",
     "effects",
+    "turn",
+    "kill",
+    "halt",
+    "release",
+    "halts",
 )
 
 # The agent's identity, as registered.

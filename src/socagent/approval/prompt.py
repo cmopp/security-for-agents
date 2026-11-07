@@ -108,6 +108,12 @@ def facts(
 def status(row: dict) -> str:
     if row["decision"] is None:
         return "PENDING"
+    if row["approver"] is None:
+        # Set by the broker, not a human (Module 6).
+        return (
+            f"{row['decision'].upper()} at "
+            f"{row['decided_at']}: {row['note']}"
+        )
     text = (
         f"{row['decision'].upper()} by {row['approver']}"
         f" at {row['decided_at']}"

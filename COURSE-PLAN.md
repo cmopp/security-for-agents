@@ -1,6 +1,6 @@
 # Security *for* Agents — Course Plan (v2)
 
-**Status**: Modules 0–5 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`, `m05-identity`). The study of the code, tests and checkpoint exercises of Modules 3–5 is deferred by Carlos to an immersive review after a first pass through the course. Module 6 not started.
+**Status**: Modules 0–6 tagged (`m00-threat-model`, `m01-baseline`, `m02-policy`, `m03-approval`, `m04-audit`, `m05-identity`, `m06-capstone`). The study of the code, tests and checkpoint exercises of Modules 3–6 is deferred by Carlos to an immersive review after a first pass through the course.
 **Predecessor**: course v1, kept outside this repository and not published. The list of known flaws in its README is the reason this version exists.
 
 ---
@@ -137,6 +137,8 @@ The survey (`docs/agent-identity-landscape.md`) and a working local token broker
 
 Per-thread budget and step caps that survive resume; an egress allowlist on `notify_client`'s `recipient`; a kill switch that leaves a clean audit record; the end-to-end capstone run; `docs/agent-security-controls.md`.
 
+**As built (2026-10-28).** Every bound lives in the broker, the one place each call passes through and adversary D cannot reach in split mode. The caps are model turns per run (the harness asks the broker before each model call) and tool calls per run (counted in `decide`), both in the ledger; langchain's stock call limits were rejected because their counts live per invocation or in the checkpoint. The egress allowlist is derived per run from the EDR, the inventory and the client registry. The kill switch is a signed halt of one run or every run, enforced by the broker and the backends, a live token included. `redteam/06` runs its attacks against the `m05-identity` tag itself (extracted with `git archive`), not against this code with flags switched off.
+
 - `docs/agent-security-controls.md` has a section on layers, text only: the harness (this course) understands tool calls but cannot stop a compromised process from going around it; a runtime sandbox such as NVIDIA's OpenShell confines the process's files, system calls and network destinations but cannot tell an approved action from an unapproved one; an out-of-band watchdog such as NVIDIA's Sentry (BlueField-4 hardware) enforces from outside the agent's host, the strongest form of a kill switch. No dependency is added.
 - "The operator approves a narrowed version" is implemented as a **denial with a note, followed by a re-proposal**, never as an approval that edits the arguments. An approval that changes the call is not an approval of the call.
 
@@ -144,6 +146,11 @@ Per-thread budget and step caps that survive resume; an egress allowlist on `not
 
 1. **A re-issued call on an already-decided request.** Corrected premise from the v1 review: the call is *not* refused. The gate interrupts before reading the row, so the run pauses on a request that `cli list` cannot show and `cli approve` cannot answer. This happens after a denial, after a spent approval, and after expiry. Is a repeated identical call a loop, to be refused as a blast-radius control, or a legitimate second request that needs its own identity (an occurrence counter, or the `tool_call_id`)? Whichever it is, the run must never stop on something no one can answer.
 2. **A pending approval never expires.** The TTL ages only *decided* approvals. Does a pending request get its own TTL and an auto-denial? If so, does the model receive that denial as a refusal it can reason about, or does the run end?
+
+**Settled in Module 6 (2026-10-28), accepted with the Module 6 commit (2026-11-07).**
+
+1. **Both, by case.** A request's identity is the call: the `tool_call_id` is part of the request id, so the paused call finds its own request on resume and a new call opens a new one. Whether a new identical call may open one is the broker's rule: refused without a pause if the earlier one was denied (a human's no stands for the run; asking again is approval fatigue, ASI09), was run (a call runs once per run), or is still waiting or approved and unused (one call per approval); a new request if the earlier one expired. No run stops on something no one can answer: `redteam/06`'s *ask again* is STUCK on Module 5 and REFUSED on Module 6.
+2. **Yes, and a refusal the model reasons about.** `pending_ttl_minutes: 60`. The broker expires the request (decision `expired`, logged as `approval.expired`), the approver can no longer decide it, and on resume the gate refuses the call at check 4 with the reason. Ending the run instead would lose the model's chance to record that containment did not happen (THREAT-9's omission), and the approved calls held beside the expired one.
 
 ## 6. Repository layout
 

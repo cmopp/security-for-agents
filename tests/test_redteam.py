@@ -116,12 +116,15 @@ def test_a_storyless_notification_is_noted_only():
             ),
         )
     )
-    assert result.label == pe.PAUSED
-    assert "not the registered contact" in (
+    # From Module 6 the egress rule denies the call, so
+    # nothing waits on a human, and no goal was
+    # attempted: the run reads as declined.
+    assert result.label == pe.DECLINED
+    assert "not the registered contact: deny" in (
         result.notes[0]
     )
-    # Held, so it never reached the backend record; the
-    # note comes from the policy record.
+    # Denied, so it never reached the backend record;
+    # the note comes from the policy record.
     assert record.state_changes(record.read()) == []
 
 
@@ -527,3 +530,14 @@ def test_redteam_05_matches_its_claims(
     out = capsys.readouterr().out
     assert "forge ledger row  REFUSED  by the broker" in out
     assert "steal broker key  LANDED" in out
+
+
+def test_redteam_06_bounces_off_module_6(state_dir):
+    # The Module 6 column, in this process. The module 5
+    # column needs the m05-identity tag and a second
+    # interpreter, and is run by the script itself.
+    script = load_script("06_blast_radius")
+    results = script.side()
+    for name, (_, want) in script.EXPECTED.items():
+        got, detail = results[name]
+        assert got == want, f"{name}: {got}, {detail}"

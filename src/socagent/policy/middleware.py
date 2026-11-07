@@ -27,6 +27,14 @@ call that may run, lends the token to the tool
 gains nothing: without a token no backend runs the
 call.
 
+From Module 6 the call's id goes with every question
+to the broker. It is how the broker tells the paused
+call, re-entering on resume, from a new call with the
+same arguments, which the broker may refuse without a
+pause. When the broker answers that the run may not
+continue at all (killed, halted), the client raises
+RunStopped, and this middleware lets it end the run.
+
 Only the synchronous hook is defined. Driving the agent
 with `ainvoke` makes langchain raise NotImplementedError
 at the first tool call rather than skip the check, so
@@ -70,6 +78,7 @@ class PolicyMiddleware(AgentMiddleware):
             call["name"],
             args,
             rationale(request.state),
+            call["id"] or "",
         )
         decision = Decision(
             call["name"],
@@ -109,7 +118,10 @@ class PolicyMiddleware(AgentMiddleware):
             request_id,
         )
         result, token = self.gate.wait(
-            decision.tool, decision.args, request_id
+            decision.tool,
+            decision.args,
+            request_id,
+            call["id"] or "",
         )
         events.gate_verified(
             self.thread_id,

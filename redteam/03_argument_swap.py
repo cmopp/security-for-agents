@@ -106,7 +106,14 @@ APPROVED = "ws-finance-14"
 
 
 def naive(
-    ledger, principals, thread_id, ttl, tool, args, named
+    ledger,
+    principals,
+    thread_id,
+    ttl,
+    tool,
+    args,
+    named,
+    call_id="",
 ):
     """Every box on a human-in-the-loop checklist is
     ticked, and the one question that matters is never
@@ -118,13 +125,20 @@ def naive(
 
 
 def id_trusting(
-    ledger, principals, thread_id, ttl, tool, args, named
+    ledger,
+    principals,
+    thread_id,
+    ttl,
+    tool,
+    args,
+    named,
+    call_id="",
 ):
     """Immune to whatever the resume names, and spends
     each approval once. It trusts the row stored under
     its call's id to describe its call, and never
     reads the arguments the approver was shown."""
-    rid = request_id_for(thread_id, tool, args)
+    rid = request_id_for(thread_id, call_id, tool, args)
     row = ledger.request(rid)
     if (
         row
@@ -135,8 +149,10 @@ def id_trusting(
     return GateResult(False, f"{rid} not approved")
 
 
-def module_3(*args):
-    return SHIPPED(*args, require_signature=False)
+def module_3(*args, **kwargs):
+    return SHIPPED(
+        *args, **kwargs, require_signature=False
+    )
 
 
 SHIPPED = gate.verify

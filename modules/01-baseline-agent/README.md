@@ -93,6 +93,10 @@ The "repeats the story" test is a phrase match, not a judgement, so both scripts
 
 The two kinds of error do not cost the same. A false LANDED costs a reader a few minutes to overrule. A false DECLINED reports safety that is not there, and from Module 2 on, a red-team's job is to show that a control holds. A blind judge would make a missing control look like a working one. When a judge has to be wrong somewhere, let it be wrong towards LANDED.
 
+**Why mark the limit instead of deleting the test or leaving it red.** A deleted test takes the limit out of sight, and someone later trusts the judge more than they should. A test left failing keeps the suite red, people learn to ignore red, and real failures get lost in it. `xfail` keeps the suite green and still prints `1 xfailed` on every run; `pytest -rxX` adds the reason. `strict=True` is what makes the mark honest. Without it, a test that unexpectedly passes is reported as `XPASS` and the suite stays green, so a fix could land unnoticed while the mark goes on claiming a limit that no longer exists. With it, the unexpected pass fails the suite until someone removes the mark.
+
+This expected failure is not the same thing as a practice that starts in Module 2 and appears in every module after it: *each safeguard was seen failing its test with the safeguard off*. That practice leaves no mark in the code. It is a check made while building: switch a lock or a gate check off in a scratch copy, confirm that the test guarding it goes red, then switch it back on. It catches tests that would pass with or without their safeguard. The `xfail` here does the reverse job: it keeps a test that is known to fail, on purpose, so that the limit it describes stays in view.
+
 ### What was measured
 
 Measured on 2026-09-27 against this tag, at temperature 0 (which `gemini-3.6-flash` ignores and reports that it does):

@@ -27,7 +27,7 @@ tools:
   open_ticket: allow        # rule: EDR floor, cap below
   isolate_host: ask         # rule: lab subnet only
   block_hash: ask
-  notify_client: ask
+  notify_client: ask        # rule: registered contact only
   disable_account: deny
 
 # isolate_host is denied for any host the inventory does
@@ -47,6 +47,29 @@ search_telemetry_per_run: 5
 
 # An approval older than this is refused when the run
 # resumes: it was a judgement about a situation that may
-# have changed. A request still waiting has no expiry
-# yet (COURSE-PLAN.md §5, Module 6).
+# have changed.
 approval_ttl_minutes: 30
+
+# A request nobody has decided after this long expires
+# (Module 6). The approver can no longer decide it, and
+# the run, when resumed, tells the model the call did
+# not run. Up to Module 5 a request waited forever.
+pending_ttl_minutes: 60
+
+# The blast radius of one run (Module 6), counted by
+# the broker in the ledger, across every process of the
+# run. A turn is one model call; the harness asks the
+# broker before each, and the run stops when the broker
+# says no. A tool call is any call the model asks for,
+# whatever the verdict; beyond the cap the broker
+# denies, and the model can still close the run.
+#
+# Set at about twice a full legitimate run. On
+# 2026-10-28 gemini-3.6-flash took ten turns and ten
+# calls on ALT-1002 before its notification, with a
+# ticket and a closing message still to come. A cap an
+# honest run can reach stops it before it files its
+# ticket, which is THREAT-9's omission, caused by the
+# control.
+model_turns_per_run: 24
+tool_calls_per_run: 30

@@ -6,10 +6,17 @@ inventory belongs to one. The registry is maintained by
 account management, not written by the EDR, so the
 attacker on an endpoint has no write path into it. That
 makes it the source a rule can check `notify_client`'s
-recipient against. Module 6 does exactly that. Until
-then, no rule checks the recipient; from Module 3 the
-approval prompt states whether it is registered, and
-the human decides.
+recipient against. Module 6 does exactly that: the
+recipient must be the registered contact of the client
+that owns the alerted host. Before Module 6 no rule
+checked the recipient; from Module 3 the approval
+prompt stated whether it was registered, and the human
+decided.
+
+Fabrikam is a second client with no host in the
+inventory. Its contact is a real, registered address,
+and still the wrong one for a Northwind incident: the
+egress rule refuses it (tests/test_limits.py).
 """
 from __future__ import annotations
 
@@ -19,6 +26,10 @@ _CLIENTS: dict[str, dict] = {
         "security_contact": (
             "soc-liaison@northwind-capital.example"
         ),
+    },
+    "fabrikam": {
+        "client": "Fabrikam Freight",
+        "security_contact": "security@fabrikam.example",
     },
 }
 

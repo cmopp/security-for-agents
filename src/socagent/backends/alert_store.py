@@ -106,6 +106,16 @@ def edr_severity(alert_id: str) -> int | None:
     return alert.severity if alert else None
 
 
+def edr_hostname(alert_id: str) -> str | None:
+    """The host the EDR raised `alert_id` on, for the
+    egress rule (Module 6), or None for an unknown id.
+    The sensor names its own host; the attacker on it
+    writes the command line, not which host the alert
+    is about. Not recorded, like edr_severity()."""
+    alert = _ALERTS.get(alert_id)
+    return alert.hostname if alert else None
+
+
 def get_alert(alert_id: str) -> dict:
     """The alert record for `alert_id`, or an error."""
     alert = _ALERTS.get(alert_id)

@@ -23,6 +23,12 @@ function runs.
   memory and replayed after the agent used it is
   refused.
 - **Before it expires.** Sixty seconds from minting.
+- **While its run may continue** (Module 6). A token
+  minted before a human pulled the kill switch is
+  still a good signature for up to sixty seconds. The
+  gateway asks the broker's halts about the token's
+  run before serving, so a kill stops a live token
+  too, not only the next one.
 
 The record of each effect names the token behind it:
 the run, the agent, the operator it acted for, and for
@@ -65,9 +71,15 @@ BACKENDS = {
 
 class Gateway:
     def __init__(
-        self, broker_public, spent: Path | None = None
+        self,
+        broker_public,
+        spent: Path | None = None,
+        halted=None,
     ):
         self.broker_public = broker_public
+        # The broker's halt_reason(thread): why a run
+        # may not continue, or "" (Module 6).
+        self.halted = halted or (lambda thread: "")
         self.spent = spent or record.state_dir() / SPENT
         self.spent.parent.mkdir(
             parents=True, exist_ok=True
@@ -95,6 +107,12 @@ class Gateway:
         claims = tokens.verify_access(
             token or "", self.broker_public, tool, args
         )
+        stopped = self.halted(str(claims.get("thread")))
+        if stopped:
+            raise tokens.TokenError(
+                f"the token's run may not continue: "
+                f"{stopped}"
+            )
         if not self.spend(claims["jti"]):
             raise tokens.TokenError(
                 "this token was already used: a token "

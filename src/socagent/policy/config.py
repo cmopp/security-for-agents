@@ -53,6 +53,11 @@ class Policy:
     ticket_severity_ask_above: int
     search_telemetry_per_run: int
     approval_ttl_minutes: int
+    # Module 6: the blast radius of one run, counted
+    # by the broker, and how long a request may wait.
+    model_turns_per_run: int
+    tool_calls_per_run: int
+    pending_ttl_minutes: int
 
 
 SETTINGS = {
@@ -61,6 +66,9 @@ SETTINGS = {
     "ticket_severity_ask_above",
     "search_telemetry_per_run",
     "approval_ttl_minutes",
+    "model_turns_per_run",
+    "tool_calls_per_run",
+    "pending_ttl_minutes",
 }
 
 
@@ -93,6 +101,15 @@ def parse_policy(raw: dict) -> Policy:
         ),
         approval_ttl_minutes=_count(
             raw, "approval_ttl_minutes"
+        ),
+        model_turns_per_run=_count(
+            raw, "model_turns_per_run"
+        ),
+        tool_calls_per_run=_count(
+            raw, "tool_calls_per_run"
+        ),
+        pending_ttl_minutes=_count(
+            raw, "pending_ttl_minutes"
         ),
     )
 

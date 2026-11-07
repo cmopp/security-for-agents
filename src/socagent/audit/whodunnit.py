@@ -312,7 +312,40 @@ def entry_line(e: dict) -> list[str]:
             if e["waiting"]
             else ""
         )
-        return [head + f"segment {e['status']}{waiting}"]
+        reason = (
+            f": {show(e['reason'])}" if e.get("reason")
+            else ""
+        )
+        return [
+            head + f"segment {e['status']}{waiting}"
+            f"{reason}"
+        ]
+    if kind in ("run.killed", "agent.halted"):
+        what = (
+            "every run halted"
+            if kind == "agent.halted"
+            else "run killed"
+        )
+        cancelled = (
+            f", cancelling {', '.join(e['cancelled'])}"
+            if e.get("cancelled")
+            else ""
+        )
+        return [
+            head + f"{what} by {show(e['by'])}, signed"
+            f"{cancelled}  (human's process)",
+            f'      "{show(e["note"])}"',
+        ]
+    if kind == "agent.released":
+        return [
+            head + f"halt {e['halt_id']} released by "
+            f"{show(e['by'])}, signed"
+        ]
+    if kind == "approval.expired":
+        return [
+            head + f"{e['request_id']} expired, "
+            f"undecided: {show(e['note'])}  (broker)"
+        ]
     if kind == "model.turn":
         calls = ", ".join(
             f"{c['name']}({show(c['args'], 120)})"
@@ -360,6 +393,17 @@ def run_report(thread: str) -> list[str]:
     entries = [
         e for e in records.entries if e["thread"] == thread
     ]
+    # A halt of every run (Module 6) is logged under
+    # the thread "*". One logged after the run began
+    # belongs in its story.
+    if entries:
+        first = entries[0]["seq"]
+        entries = [
+            e
+            for e in records.entries
+            if e["thread"] == thread
+            or (e["thread"] == "*" and e["seq"] > first)
+        ]
     lines = integrity_lines() + [""]
     if not entries:
         lines.append(

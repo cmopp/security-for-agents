@@ -44,6 +44,15 @@ local mode `start()` opens it for the operator, whose
 key this side holds; in split mode only the operator
 can (`python -m socagent.identity.cli open-run`), and
 `start()` takes up the run they opened.
+
+Module 6 bounds the run. Before every model call the
+harness asks the broker for a turn (socagent/limits/),
+and the broker counts the run's turns and tool calls
+against policy.yaml's caps. When the broker says the
+run may not continue, because it is out of turns, was
+killed, or every run is halted, the run ends: a
+RunResult with `stopped` set, and a `run.ended` entry
+that says why.
 """
 from __future__ import annotations
 
@@ -71,9 +80,11 @@ from socagent.audit.middleware import AuditMiddleware
 from socagent.identity import keys
 from socagent.identity.client import (
     Client,
+    RunStopped,
     ServiceError,
     connect,
 )
+from socagent.limits import TurnMiddleware
 from socagent.messages import message_text
 from socagent.policy import PolicyEngine, PolicyMiddleware
 from socagent.tools import ALL_TOOLS
@@ -156,6 +167,8 @@ class RunResult:
     # interrupt id, which a resume must name, and the
     # gate's payload (request_id, tool, args).
     pending: list[dict]
+    # Why the broker ended the run (Module 6), or "".
+    stopped: str = ""
 
     @property
     def paused(self) -> bool:
@@ -183,6 +196,7 @@ def build_agent(
         # and while the tool runs.
         middleware=[
             AuditMiddleware(thread_id),
+            TurnMiddleware(client, thread_id),
             PolicyMiddleware(client, thread_id),
         ],
         checkpointer=checkpointer,
@@ -404,6 +418,8 @@ def invoke(
             )
             try:
                 graph.invoke(payload, config(thread))
+            except RunStopped as exc:
+                return stopped(graph, run, exc.message)
             except Exception as exc:
                 status = f"failed: {type(exc).__name__}"
                 events.run_ended(thread, status, [])
@@ -422,6 +438,23 @@ def invoke(
         return result
     finally:
         seal(client)
+
+
+def stopped(graph, run: dict, reason: str):
+    """End a run the broker stopped. Nothing waits on
+    a human any more: the broker refuses this run
+    everything, so a call still marked as waiting in
+    the checkpoint can never be answered, and the
+    result says so by listing none."""
+    thread = run["thread_id"]
+    state = graph.get_state(config(thread))
+    events.run_ended(thread, "stopped", [], reason)
+    return RunResult(
+        thread,
+        list(state.values.get("messages", [])),
+        [],
+        reason,
+    )
 
 
 def seal(client: Client) -> None:

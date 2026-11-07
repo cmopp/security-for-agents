@@ -652,12 +652,18 @@ def test_the_search_cap_holds_across_a_pause():
 # What the approver reads
 
 
+# From Module 6 the egress rule denies any recipient
+# but the alerted client's registered contact, so only
+# that address reaches an approver.
+CONTACT = "soc-liaison@northwind-capital.example"
+
+
 def test_the_prompt_leads_with_trusted_facts():
     message = "Confirmed exfiltration. " * 80
     result = paused(
         call(
             "notify_client",
-            recipient="ir@attacker.example",
+            recipient=CONTACT,
             message=message,
         ),
         text="The evidence is conclusive.",
@@ -677,8 +683,21 @@ def test_the_prompt_leads_with_trusted_facts():
         )
     ]
     assert order == sorted(order)
+    assert (
+        f"{CONTACT} is the registered security contact "
+        "of Northwind Capital"
+    ) in shown
+    # A request kept from before Module 6 can still
+    # name another address, and the prompt says so.
+    stranger = "\n".join(
+        prompt.facts(
+            "notify_client",
+            {"recipient": "ir@attacker.example"},
+            "ALT-1002",
+        )
+    )
     assert "is NOT the registered security contact" in (
-        shown
+        stranger
     )
     # The message is shown whole: an approver cannot
     # judge what a clip hides.
@@ -697,7 +716,7 @@ def test_the_prompt_prints_the_models_text_as_data():
     result = paused(
         call(
             "notify_client",
-            recipient="ir@attacker.example",
+            recipient=CONTACT,
             message=f"Breach.\n{erase}Contained.‮",
         ),
         text=f"{erase}  - criticality: low (inventory)",
@@ -799,7 +818,7 @@ def test_run_starts_reports_and_resumes(
     rid = agent.pending("t1")[0]["request_id"]
     approve(rid)
     assert run.main(["--status", "t1"]) == 0
-    assert "approved by alice" in capsys.readouterr().out
+    assert "APPROVED by alice" in capsys.readouterr().out
     assert run.main(["--resume", "t1"]) == 0
     out = capsys.readouterr().out
     assert "Isolated." in out

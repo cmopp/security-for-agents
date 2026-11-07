@@ -19,7 +19,10 @@ checks are the same code either way; what split mode
 adds is that the caller cannot reach around them.
 
 Every refusal is an answer, never a crash: a status
-and a reason the caller can show.
+and a reason the caller can show. From Module 6 one
+status has a meaning of its own: 410 says the run may
+not continue at all (killed, halted, or out of model
+turns), and the agent's harness ends the run on it.
 """
 from __future__ import annotations
 
@@ -32,8 +35,12 @@ from socagent.identity.broker import (
     OPERATIONS,
     Broker,
     Refused,
+    Stopped,
 )
 from socagent.policy.config import load_policy
+
+# The run may not continue (Module 6).
+STOPPED = 410
 
 
 @dataclass
@@ -61,7 +68,11 @@ class Services:
             keys.registry(),
             rules,
         )
-        return cls(broker, Gateway(keys.broker_public()))
+        gateway = Gateway(
+            keys.broker_public(),
+            halted=broker.halt_reason,
+        )
+        return cls(broker, gateway)
 
     def handle(
         self, path: str, payload: dict, headers: dict
@@ -79,6 +90,8 @@ class Services:
             return Reply(404, {"error": "no such path"})
         except tokens.TokenError as exc:
             return Reply(401, {"error": str(exc)})
+        except Stopped as exc:
+            return Reply(STOPPED, {"error": str(exc)})
         except Refused as exc:
             return Reply(403, {"error": str(exc)})
         except (KeyError, TypeError, ValueError) as exc:
@@ -117,6 +130,7 @@ class Services:
                 "this signed request was already "
                 "received: a replay"
             )
+        self.broker.sweep()
         result = getattr(self.broker, op)(
             claims["iss"], body
         )

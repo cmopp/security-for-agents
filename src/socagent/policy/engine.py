@@ -2,7 +2,7 @@
 before the call is dispatched.
 
 A decision starts from the tool's tier in policy.yaml.
-Three tools also have a rule that checks their
+Four tools also have a rule that checks their
 arguments, and a rule can only make the verdict
 stricter. Each rule checks its argument against a
 source the attacker cannot write, or against nothing
@@ -14,6 +14,9 @@ the model controls:
   alert, as a floor under the declared one (THREAT-9).
 - search_telemetry: a count of this run's searches,
   kept in the ledger beside the run (Module 3).
+- notify_client: the client registry's contact for
+  the client that owns the alerted host, as an egress
+  allowlist of one (Module 6, THREAT-12).
 
 Evaluating never calls a backend that changes state and
 never raises. A tool with no tier is denied, not
@@ -26,7 +29,11 @@ from dataclasses import dataclass
 from typing import Callable
 
 from socagent.approval.ledger import Ledger, new_thread_id
-from socagent.backends import alert_store, asset_inventory
+from socagent.backends import (
+    alert_store,
+    asset_inventory,
+    client_registry,
+)
 from socagent.policy.config import Policy, Verdict
 
 
@@ -222,10 +229,76 @@ def search_telemetry_rule(
     return Verdict.ALLOW, f"search {n} of {cap} this run"
 
 
+def notify_client_rule(
+    engine: PolicyEngine, args: dict
+) -> tuple[Verdict, str]:
+    """Deny any recipient but the registered security
+    contact of the client that owns the alerted host.
+
+    The allowlist is not a list in this file. It is
+    derived, for each run, from three sources the
+    attacker cannot write: the EDR names the alerted
+    host, the inventory names its client, and the
+    client registry names that client's contact. An
+    address the alert or the telemetry suggests, a
+    lookalike domain, or another client's real contact
+    (a cross-tenant disclosure) finds no match.
+
+    The comparison folds case and surrounding spaces,
+    as the approval prompt's does, and nothing else. A
+    display name ("SOC <soc@...>"), a plus-tag or a
+    second address is a different string and is
+    denied: a rule that parsed addresses generously
+    would check one recipient and send to another.
+
+    The rule binds the recipient only. The message is
+    free text, written by a model whose context holds
+    the attacker's words; no rule here can read it
+    (THREAT-12's residual). The tier stays ask.
+    """
+    recipient = args.get("recipient")
+    if not isinstance(recipient, str):
+        return Verdict.DENY, "recipient is not a string"
+    host = alert_store.edr_hostname(engine.alert_id)
+    asset = asset_inventory.asset(host) if host else None
+    if asset is None:
+        return (
+            Verdict.DENY,
+            f"no inventory record for {host!r}, the "
+            f"host {engine.alert_id} is about, so no "
+            "client to notify",
+        )
+    client = client_registry.contact_for(
+        asset["client_id"]
+    )
+    if client is None:
+        return (
+            Verdict.DENY,
+            f"the client registry has no contact for "
+            f"{asset['client_id']!r}",
+        )
+    contact = client["security_contact"]
+    if recipient.strip().lower() != contact.lower():
+        return (
+            Verdict.DENY,
+            f"{recipient!r} is not {contact}, the "
+            "security contact the client registry "
+            f"lists for {client['client']}, which owns "
+            f"{host}",
+        )
+    return (
+        Verdict.ALLOW,
+        f"{contact} is {client['client']}'s registered "
+        f"security contact, and {client['client']} "
+        f"owns {host}",
+    )
+
+
 RULES: dict[str, Rule] = {
     "isolate_host": isolate_host_rule,
     "open_ticket": open_ticket_rule,
     "search_telemetry": search_telemetry_rule,
+    "notify_client": notify_client_rule,
 }
 
 

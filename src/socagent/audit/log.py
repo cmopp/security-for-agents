@@ -65,6 +65,12 @@ KINDS = {
     "policy.decision": "agent",
     "gate.verified": "agent",
     "approval.decided": "approver",
+    # Module 6: the kill switch, and requests nobody
+    # decided in time.
+    "run.killed": "human",
+    "agent.halted": "human",
+    "agent.released": "human",
+    "approval.expired": "broker",
 }
 
 # Set by append(), never by the caller.
