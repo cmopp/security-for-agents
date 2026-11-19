@@ -245,6 +245,7 @@ These are carried forward on purpose, not missed.
 - **A pending request never expires.** The TTL ages only decided approvals. Also Module 6.
 - **The forged approver** (THREAT-10), until Module 5.
 - **The backend record has no run id.** A run's effects across processes can be found by time, not by thread. Module 4's decision log is where per-run attribution belongs.
+- **A run that fails on an error does not continue.** If a call fails after a resume, for example the model provider answering 503 on the turn after an approved isolation, the checkpoint stores the error and the run stops there. No call is waiting for a decision, so `run --resume` refuses with "no waiting call with a decision to resume". The approved call ran once and its approval is spent, and that is the safe direction: the spend comes before the call, so a failure can lose a call but never repeat one. What is missing is a way to retry the failed step. LangGraph can do it by invoking the graph again on the same thread with no new input, and the call that already ran is not run again, because its result is in the checkpoint. No module builds it, from this one to Module 6: it belongs to an agent meant for production. (Seen on 2026-11-19, with a 503 on the turn after an approved `isolate_host`.)
 
 ## Checkpoint
 

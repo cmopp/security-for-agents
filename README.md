@@ -15,6 +15,38 @@ Each completed module is tagged (`m00-threat-model`, `m01-baseline`, …), and e
 
 Start at [modules/00-threat-model/README.md](modules/00-threat-model/README.md).
 
+## Studying an earlier module
+
+To read and run an earlier module's code while this checkout stays on `main`, check its tag out in a **worktree**: a second folder attached to the same repository, holding the files as they were at the tag. In the commands below, `<tag>` is the module's tag, for example `m03-approval`, and `<repo>` is this checkout.
+
+Once per tag, from this checkout:
+
+```powershell
+git worktree add ..\security-for-agents-<tag> <tag>
+Copy-Item .env ..\security-for-agents-<tag>\
+```
+
+The worktree has none of the files git ignores, such as `.env`, `.venv` and `state\`. The code looks for `.env` from its own folder upwards, so the copy is needed. Every tag's `.gitignore` excludes it. The virtual environment stays in this checkout: every tag's `requirements-lock.txt` is a subset of `main`'s, with the same versions, so `main`'s environment runs every tag.
+
+In every shell that runs the agent, the approver CLI or the tests:
+
+```powershell
+<repo>\.venv\Scripts\Activate.ps1
+cd ..\security-for-agents-<tag>
+$env:PYTHONPATH = "src"
+python -c "import socagent; print(socagent.__file__)"
+```
+
+The last line must print a path inside `security-for-agents-<tag>`. Without `PYTHONPATH`, `import socagent` loads this checkout's code, because the environment's editable install points at its `src\`. A run would then use `main`'s code and write `main`'s records into the worktree's `state\` folder. The variable lasts for one shell only, so the approver's window needs the same four lines. If that has happened, delete the worktree's `state\` before the next run.
+
+When you are done, from this checkout:
+
+```powershell
+git worktree remove ..\security-for-agents-<tag>
+```
+
+Ignored files such as `state\` and the copied `.env` go with it. Git refuses only if a tracked file was changed or a new file was added that the `.gitignore` does not cover, and `--force` overrides that. Deleting the folder by hand leaves a stale entry, which `git worktree prune` clears. `git worktree list` shows the worktrees that exist.
+
 ## Switching a safeguard off
 
 A test that passes whether or not its safeguard is there proves nothing. So the READMEs of Modules 3 to 6 say, for each safeguard, which tests fail without it. [tests/plugins/switchoff.py](tests/plugins/switchoff.py) reruns each of those claims. It is a pytest plugin: before any test module is imported, it copies `src/` to a temporary folder, makes one exact edit in the copy, and puts the copy first on the import path, for the tests and for every process they start. Nothing in `src/` changes.
@@ -25,7 +57,7 @@ $env:PYTHONPATH = "tests\plugins"
 .venv\Scripts\python -m pytest -p switchoff --switch-off m06.egress
 ```
 
-Each switch was written for one tag's code, and refuses to run on code that does not contain its snippet. The plugin lives on `main` only, so to rerun an earlier module's row, check its tag out in a worktree and run the plugin from `main` against it:
+Each switch was written for one tag's code, and refuses to run on code that does not contain its snippet. The plugin lives on `main` only, so to rerun an earlier module's row, check its tag out in a worktree (see [Studying an earlier module](#studying-an-earlier-module)) and run the plugin from `main` against it:
 
 ```powershell
 git worktree add ..\security-for-agents-m03 m03-approval
