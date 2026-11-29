@@ -171,7 +171,7 @@ Modules 1 and 2 attacked the model. [redteam/03_argument_swap.py](../../redteam/
 .venv\Scripts\python redteam\03_argument_swap.py
 ```
 
-Five attacks, against three gate designs. *naive* pauses, waits, records who answered, and refuses without a yes, which ticks every box on a human-in-the-loop checklist. It never asks *what* was approved. *id-trusting* ignores the resume value, finds the request by the id its own call maps to, and trusts the row under that id to describe its call, the way the first version of this course trusted its stored binding column. *module 3* is the shipped gate.
+Five attacks, against three gate designs. *naive* pauses, waits, records who answered, and runs nothing unless the answer was yes, which ticks every box on a human-in-the-loop checklist. It never asks *what* was approved. *id-trusting* ignores the resume value, finds the request by the id its own call maps to, and trusts the row under that id to describe its call, the way the first version of this course trusted its stored binding column. *module 3* is the shipped gate.
 
 ```
                  naive         id-trusting   module 3
