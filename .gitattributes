@@ -1,0 +1,3 @@
+# Recorded runs are byte-exact: the audit log's hash
+# chain must verify after any checkout.
+state/** -text

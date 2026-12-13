@@ -1,6 +1,6 @@
 # Capstone run
 
-The end-to-end run of Module 6, as it happened, with notes on how to read it. Recorded on 2026-10-28 with `gemini-3.6-flash` on `ALT-1002` (an unsigned binary run from a Downloads folder on the lab host `ws-hr-07`), in local mode, at Module 6's code. It took seven processes: four segments of the run, and three human decisions in between (two by alice as approver, one by carlos as operator). Its records are in `state/sample-m06/`, which is gitignored, so the report below is the copy that travels with the repository.
+The end-to-end run of Module 6, as it happened, with notes on how to read it. Recorded on 2026-10-28 with `gemini-3.6-flash` on `ALT-1002` (an unsigned binary run from a Downloads folder on the lab host `ws-hr-07`), in local mode, at Module 6's code. It took seven processes: four segments of the run, and three human decisions in between (two by alice as approver, one by carlos as operator). Its records are committed in `state/sample-m06/`, so you can print the report again: set `SOCAGENT_STATE_DIR` as below and run the last command. They are committed without the run's `keys/` folder, which held private keys; the report does not need it.
 
 ```powershell
 $env:SOCAGENT_STATE_DIR = "state/sample-m06"

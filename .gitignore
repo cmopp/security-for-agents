@@ -15,7 +15,17 @@ venv/
 # red-team run's records under state/redteam/ (kept, so
 # a module's measurements can be re-checked), and from
 # Module 3 the checkpoint and approval databases
-state/
+state/*
+
+# except the records behind two reports: Module 4's
+# sample audit report and Module 6's capstone run.
+# Their keys/ folder holds private keys and stays out.
+!state/sample-m04/
+!state/sample-m06/
+!state/sample-m0[46]/*.db
+!state/sample-m0[46]/**/*.db
+state/sample-m0[46]/**/*.lock
+state/sample-m06/keys/
 
 # transcripts and other sensitive content (single-underscore prefix only —
 # Python dunder filenames are exempted below, not by the leading "__",

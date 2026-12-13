@@ -1,0 +1,11 @@
+# The recorded runs under state/sample-m0*/ hold token
+# IDs and signed approval decisions: evidence the
+# reports verify, not credentials. Their private keys
+# are never committed (see .gitignore).
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "recorded runs: token IDs and signatures"
+targetRules = ["generic-api-key", "jwt"]
+paths = ['^state/sample-m0[46]/[^/]+\.jsonl$']

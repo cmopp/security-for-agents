@@ -1,6 +1,6 @@
 # Sample audit report
 
-What `python -m socagent.audit.whodunnit` printed for one real run, with notes on how to read it. Generated on 2026-10-16 from a run of `gemini-3.1-flash-lite` on `ALT-1002` (an unsigned binary run from a Downloads folder on the lab host `ws-hr-07`). The run took seven processes: `socagent.run` started it, and three times the approver's CLI decided a request and `socagent.run --resume` continued it. Its records are in `state/sample-m04/`, which is gitignored, so the report below is the copy that travels with the repository.
+What `python -m socagent.audit.whodunnit` printed for one real run, with notes on how to read it. Generated on 2026-10-16 from a run of `gemini-3.1-flash-lite` on `ALT-1002` (an unsigned binary run from a Downloads folder on the lab host `ws-hr-07`). The run took seven processes: `socagent.run` started it, and three times the approver's CLI decided a request and `socagent.run --resume` continued it. Its records are committed in `state/sample-m04/`, so you can print the report again: set `SOCAGENT_STATE_DIR` as below and run the two `whodunnit` commands at the end. Work on a copy if you mean to edit the records, as checkpoint 1 of the [README](README.md) does.
 
 ```powershell
 $env:SOCAGENT_STATE_DIR = "state/sample-m04"
