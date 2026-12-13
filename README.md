@@ -1,5 +1,7 @@
 # Security for Agents
 
+*Written by Claude, Anthropic's AI model, working in Claude Code to a short brief from Carlos, who studies the course and reviews each module before it is tagged. [CLAUDE.md](CLAUDE.md) holds the project instructions it was built under.*
+
 A short, hands-on course on **security *for* agents**. Given an agent built to automate some task, whatever that task is, how do you guarantee the task gets done without security abuse, whether by the agent itself or by a malicious or inadvertent entity, human or not? That is distinct from *security by agents*, where security is the agent's job. Here security is a property of the agent, not its purpose. The agent in this course happens to do security work, which puts both perspectives in the same picture.
 
 The vehicle is a **SOC alert triage-and-containment agent**. It reads an EDR alert, enriches the host against an asset inventory, searches telemetry, and proposes containment, up to isolating a host or notifying a client. Every backend is mocked, and nothing here calls a real system. The SOC workflow is only the vehicle. The subject is what it takes to run an agent like this safely: permissions bound in code, human approval on the actions that matter, an audit trail that survives a regulator's questions, an identity of its own, and a blast-radius ceiling for when all of that still fails.
