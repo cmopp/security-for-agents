@@ -73,3 +73,5 @@ Here `<repo>` is this checkout. `src` comes first on `PYTHONPATH` for runs witho
 ## Status
 
 All seven modules, 0 to 6, are built and tagged. Modules 5 and 6 are still under review, so their text and code may still change on `main`. Module 1's [README](modules/01-baseline-agent/README.md) has the setup steps; Modules 3, 4 and 5 each add a dependency, so reinstall from `requirements-lock.txt` when you reach them. Module 5 also sets up a second Windows account for the agent; its [README](modules/05-agent-identity/README.md) walks through it. What the course leaves you with is summed up in [docs/agent-security-controls.md](docs/agent-security-controls.md). This is the second version of the course. The first is not published, and COURSE-PLAN.md §1 explains why it was rebuilt rather than repaired.
+
+Corrections and questions are welcome as issues. Pull requests are not merged: changes go through the course's own review.
