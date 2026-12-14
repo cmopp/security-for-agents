@@ -64,6 +64,7 @@ def off(condition: str) -> str:
 
 GATE3 = "approval/gate.py"
 LOG = "audit/log.py"
+WHO = "audit/whodunnit.py"
 GATE = "backends/gateway.py"
 TOKENS = "identity/tokens.py"
 SERVICES = "identity/services.py"
@@ -195,6 +196,61 @@ SWITCHES = (
                 "        finally:\n"
                 "            _unlock(handle)\n",
                 "        yield\n",
+            ),
+        ),
+    ),
+    # Module 4, added on main after m06-capstone: the
+    # verifier's four checks for a missing or empty
+    # record. The tests delete the evidence; these
+    # switches ask whether the tests notice a verifier
+    # that no longer looks.
+    Switch(
+        "m04.verify-log",
+        "main",
+        "--verify's check for an empty decision log",
+        (
+            Edit(
+                WHO,
+                "    if not records.entries:\n",
+                off("    if not records.entries:\n"),
+            ),
+        ),
+    ),
+    Switch(
+        "m04.verify-witness",
+        "main",
+        "--verify's check for a witness with no head",
+        (
+            Edit(
+                WHO,
+                "    if not anchor.heads():\n",
+                off("    if not anchor.heads():\n"),
+            ),
+        ),
+    ),
+    Switch(
+        "m04.verify-spans",
+        "main",
+        "--verify's check for an empty span record",
+        (
+            Edit(
+                WHO,
+                "    if not records.spans:\n",
+                off("    if not records.spans:\n"),
+            ),
+        ),
+    ),
+    Switch(
+        "m04.verify-backend",
+        "main",
+        "--verify's check for an empty backend record",
+        (
+            Edit(
+                WHO,
+                "    if authorised and not "
+                "records.backend:\n",
+                "    if False and authorised and not "
+                "records.backend:\n",
             ),
         ),
     ),
