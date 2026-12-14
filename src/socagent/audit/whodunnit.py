@@ -15,6 +15,12 @@ prints the run's whole history. Every report starts
 with the log's integrity, because a report built on a
 log that does not verify is a story, not evidence.
 
+--verify ends on one of three verdicts: verified (exit
+0), tampered (1) or cannot verify (3). The third is
+for a record that is missing or empty: it contradicts
+nothing, so without this verdict a deleted backend
+record or witness would pass.
+
 Each line names its source: `log #n` for an entry on
 the decision log, `backend` for the backend record,
 `span` for the span record. The model's words are
@@ -43,6 +49,7 @@ import sys
 from socagent.approval.gate import CHECKS
 from socagent.audit import anchor, log
 from socagent.audit.reconcile import (
+    STATE_CHANGING,
     Records,
     describe,
     follow,
@@ -116,7 +123,9 @@ def integrity_lines() -> list[str]:
             f"  {result.unanchored} entries after the "
             "last anchor: chained, not anchored"
         )
-    if result.ok:
+    if result.ok and result.anchored_seq is None:
+        lines.append("  chain intact, no anchor to match")
+    elif result.ok:
         lines.append("  chain intact, anchors match")
     for problem in result.problems:
         lines.append(f"  BROKEN: {problem}")
@@ -465,19 +474,79 @@ def run_report(thread: str) -> list[str]:
     return lines
 
 
-def verify_report() -> tuple[list[str], bool]:
+# --verify's exit codes. argparse already exits 2 on a
+# usage error, so "cannot verify" takes 3.
+VERIFIED, TAMPERED, CANNOT_VERIFY = 0, 1, 3
+
+
+def missing(records: Records) -> list[str]:
+    """The records that are gone, or empty, where the
+    others say they should hold something. A missing
+    record contradicts nothing, so reconciliation
+    alone would read it as agreement."""
+    if not records.entries:
+        return [
+            "the decision log is missing or empty: "
+            "nothing to verify the other records against"
+        ]
+    gaps = []
+    if not anchor.heads():
+        gaps.append(
+            "the witness holds no head: nothing outside "
+            "the log vouches for it"
+        )
+    # Every run segment and every tool call is a span.
+    if not records.spans:
+        gaps.append(
+            "the span record is missing or empty, and "
+            f"the log holds {len(records.entries)} "
+            "entries"
+        )
+    authorised = [
+        key
+        for key, d in records.decisions().items()
+        if d["tool"] in STATE_CHANGING
+        and (
+            d["verdict"] == "allow"
+            or any(
+                g["approved"]
+                for g in records.gates().get(key, [])
+            )
+        )
+    ]
+    if authorised and not records.backend:
+        gaps.append(
+            "the backend record is missing or empty, and "
+            f"the log authorised {len(authorised)} "
+            "calls that change state"
+        )
+    return gaps
+
+
+def verify_report() -> tuple[list[str], int]:
     records = Records.load()
     lines = integrity_lines()
+    gaps = missing(records)
+    if gaps:
+        lines += ["", "MISSING  (cannot be checked)"]
+        lines += [f"  {g}" for g in gaps]
     _, findings = reconcile(records)
     lines += ["", "FINDINGS  (reconciliation, all runs)"]
     for f in findings:
         lines.append(f"  {f.level}  {show(f.text)}")
     if not findings:
         lines.append("  none: the three records agree")
-    ok = log.verify().ok and not any(
+    tampered = not log.verify().ok or any(
         f.level == "ALERT" for f in findings
     )
-    return lines, ok
+    if tampered:
+        code, word = TAMPERED, "tampered"
+    elif gaps:
+        code, word = CANNOT_VERIFY, "cannot verify"
+    else:
+        code, word = VERIFIED, "verified"
+    lines += ["", f"VERDICT  {word}"]
+    return lines, code
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -506,15 +575,16 @@ def main(argv: list[str] | None = None) -> int:
         "--verify",
         action="store_true",
         help="integrity and reconciliation only; "
-        "exits 1 on a problem",
+        "exits 0 verified, 1 tampered, 3 cannot "
+        "verify (a record is missing or empty)",
     )
     args = parser.parse_args(argv)
     global FULL
     FULL = args.full
     if args.verify:
-        lines, ok = verify_report()
+        lines, code = verify_report()
         print("\n".join(lines))
-        return 0 if ok else 1
+        return code
     if args.run:
         print("\n".join(run_report(args.run)))
         return 0

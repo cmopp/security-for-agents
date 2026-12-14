@@ -498,6 +498,79 @@ def test_a_dropped_decision_still_shows_in_the_spans():
     )
 
 
+# Missing evidence. A record that is gone, or empty,
+# contradicts nothing, so reconciliation alone reads it
+# as agreement. --verify has three verdicts: verified
+# (0), tampered (1) and cannot verify (3; argparse
+# already exits 2 on a usage error).
+
+VERIFIED, TAMPERED, CANNOT_VERIFY = 0, 1, 3
+
+
+def verdict(capsys, *args):
+    code = whodunnit(["--verify", *args])
+    return code, capsys.readouterr().out
+
+
+def remove(path, how):
+    if how == "delete":
+        path.unlink()
+    else:
+        path.write_text("", encoding="utf-8")
+
+
+def test_records_that_agree_verify(capsys):
+    cycle()
+    code, out = verdict(capsys)
+    assert code == VERIFIED
+    assert "VERDICT  verified" in out
+
+
+@pytest.mark.parametrize("how", ["delete", "empty"])
+def test_a_missing_backend_record_cannot_verify(
+    capsys, how
+):
+    # Before this check, the authorised calls came
+    # back as NOTEs ("the call failed, or the backend
+    # record lost it") and --verify exited 0.
+    cycle()
+    remove(record.path(), how)
+    code, out = verdict(capsys)
+    assert code == CANNOT_VERIFY
+    assert "VERDICT  cannot verify" in out
+    assert "the backend record is missing or empty" in out
+
+
+@pytest.mark.parametrize("how", ["delete", "empty"])
+def test_a_missing_witness_cannot_verify(capsys, how):
+    # Before this check, the report said "never
+    # anchored", then "anchors match", and exited 0.
+    cycle()
+    remove(anchor.path(), how)
+    code, out = verdict(capsys)
+    assert code == CANNOT_VERIFY
+    assert "the witness holds no head" in out
+    assert "anchors match" not in out
+
+
+@pytest.mark.parametrize("how", ["delete", "empty"])
+def test_a_missing_span_record_is_named(capsys, how):
+    # The effects lose their spans, which is an ALERT,
+    # so the verdict stays tampered; the report now
+    # also says why.
+    cycle()
+    remove(spans.path(), how)
+    code, out = verdict(capsys)
+    assert code == TAMPERED
+    assert "the span record is missing or empty" in out
+
+
+def test_no_records_at_all_cannot_verify(capsys):
+    code, out = verdict(capsys)
+    assert code == CANNOT_VERIFY
+    assert "the decision log is missing or empty" in out
+
+
 def test_a_refusal_on_resume_names_its_check():
     model = ScriptedModel(
         responses=[
