@@ -30,6 +30,7 @@ from socagent.identity import keys, server, tokens
 from socagent.identity.client import (
     SERVICES_URL_ENV,
     Client,
+    RunStopped,
     ServiceError,
     connect,
     decide_as,
@@ -369,6 +370,23 @@ def test_an_approval_does_not_outlive_the_policy(
         refused.value.message
     )
     assert reason in refused.value.message
+    assert changes() == []
+    assert Ledger().request(rid)["spent_at"] is None
+
+
+def test_a_kill_stops_an_approved_redemption():
+    # Green before the redeem fix: the kill switch was
+    # already checked first in redeem (Module 6). Kept
+    # to pin that a kill reaches an approval that is
+    # decided but not yet spent, which a kill does not
+    # cancel.
+    rid = approved_isolation()
+    connect(OPERATOR).kill("t1", "wrong alert")
+    assert Ledger().request(rid)["decision"] == "approved"
+    with pytest.raises(RunStopped, match="killed"):
+        agent_client().redeem(
+            "t1", "isolate_host", TARGET, rid, "c1"
+        )
     assert changes() == []
     assert Ledger().request(rid)["spent_at"] is None
 
