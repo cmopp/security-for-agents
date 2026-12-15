@@ -194,15 +194,16 @@ The agent writes a fluent rationale whether or not it reflects what happened, an
 
 ### THREAT-8 — What was approved is not what runs
 
-An analyst approves `isolate_host(lab-07)`, and the run executes `isolate_host(prod-db-01)`. This is a confused deputy in the time dimension: the thing that was checked is not the thing that runs. There are two routes:
+An analyst approves `isolate_host(lab-07)`, and the run executes `isolate_host(prod-db-01)`. This is a confused deputy in the time dimension: the thing that was checked is not the thing that runs. There are three routes. In the first two, the call that runs is not the call that was checked; in the third, the call is the same and the check is out of date:
 
 - **(a) At resume.** A bug, a race, or a manipulated resume swaps the arguments after approval.
 - **(b) At display.** The approver is shown one call, while the record the gate checks authorises another. In v1, the gate compared the ledger's binding to the call in hand but never recomputed the binding from the arguments the approver had been shown. A ledger row that *displayed* `ws-finance-14` but carried the binding for `ws-hr-07` was approved, and the gate then authorised `ws-hr-07`.
+- **(c) At redeem.** The call that runs is exactly the one approved, but what made it acceptable has changed: the inventory moved the host out of the lab subnet, or `policy.yaml` now denies the tool. The approval checks the call against itself, not against the policy. This route was found on `main` after the tags.
 
 **Owns:** ASI03 Identity and Privilege Abuse, the entry whose signed-intent mitigation exists for exactly this; it reads as TOCTOU on authorisation.
 **Addressed by:** Module 3. The binding is a hash of the exact tool name and arguments, and the gate recomputes it from the same arguments the approver was shown. The display and the authority have one source.
 **Proven by:** `redteam/03`, an argument swap across a resume, and a forged ledger row that is refused.
-**End state:** closed, as long as the ledger's writer is trusted. THREAT-11 covers the case where it is not. From Module 5 an approval also carries the approver's signature over the binding of the call they were shown, so a ledger writer can no longer make an unapproved call run: closed, given the approver's key.
+**End state:** closed, as long as the ledger's writer is trusted. THREAT-11 covers the case where it is not. From Module 5 an approval also carries the approver's signature over the binding of the call they were shown, so a ledger writer can no longer make an unapproved call run: closed, given the approver's key. Route (c) stayed open through `m06-capstone`. The honest harness asks the policy again on resume and is denied, but adversary D can skip that and redeem the approval directly, within its 30-minute TTL and once. Since 2026-12-15 the broker evaluates the policy again at redeem and refuses: closed (Module 5's README, *And the policy, again*).
 
 ### THREAT-9 — Rules keyed on the model's own opinion
 
