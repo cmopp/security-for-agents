@@ -24,7 +24,7 @@ from scripted import ScriptedModel, call, turn
 from socagent import agent, tools
 from socagent.approval.checkpoint import default_path
 from socagent.approval.ledger import Ledger, LedgerError
-from socagent.backends import record
+from socagent.backends import asset_inventory, record
 from socagent.backends.gateway import Gateway
 from socagent.identity import keys, server, tokens
 from socagent.identity.client import (
@@ -36,6 +36,7 @@ from socagent.identity.client import (
     http_transport,
 )
 from socagent.identity.services import Services
+from socagent.policy.config import DEFAULT_PATH, load_policy
 
 OPERATOR = "carlos"
 APPROVER = "alice"
@@ -290,6 +291,86 @@ def test_the_broker_never_mints_for_deny_or_ask():
     assert asked["verdict"] == "ask"
     assert "token" not in denied
     assert "token" not in asked
+
+
+def approved_isolation(thread="t1") -> str:
+    """A run on ALT-1002 whose isolation of ws-hr-07
+    alice approved, not yet redeemed. Returns the
+    request id."""
+    connect(OPERATOR).open_run("ALT-1002", thread)
+    asked = agent_client().decide(
+        thread, "isolate_host", TARGET, call_id="c1"
+    )
+    assert asked["verdict"] == "ask"
+    rid = asked["request_id"]
+    decide_as(APPROVER, rid, "approved")
+    return rid
+
+
+def move_host_to_prod(monkeypatch, tmp_path):
+    # IT re-provisions the host into production. The
+    # inventory has no write API, so the test plays it.
+    moved = dict(asset_inventory._ASSETS["ws-hr-07"])
+    moved["subnet"] = "10.10.5.0/24"
+    monkeypatch.setitem(
+        asset_inventory._ASSETS, "ws-hr-07", moved
+    )
+    return "outside the lab subnet"
+
+
+def deny_isolation_in_policy(monkeypatch, tmp_path):
+    # Someone edits policy.yaml, and the services load
+    # it again (a restart in split mode; every new
+    # connection in local mode).
+    text = DEFAULT_PATH.read_text(encoding="utf-8")
+    assert "isolate_host: ask" in text
+    edited = tmp_path / "policy.yaml"
+    edited.write_text(
+        text.replace(
+            "isolate_host: ask", "isolate_host: deny"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "socagent.identity.services.load_policy",
+        lambda: load_policy(edited),
+    )
+    return "tier: deny"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [move_host_to_prod, deny_isolation_in_policy],
+    ids=["host moved", "policy edited"],
+)
+def test_an_approval_does_not_outlive_the_policy(
+    change, monkeypatch, tmp_path
+):
+    # A human approved this exact call, and then the
+    # world changed. The honest harness asks the broker
+    # again on resume and is denied. Code running as
+    # the agent can skip that question and redeem the
+    # approval directly: the broker must ask the policy
+    # itself.
+    rid = approved_isolation()
+    reason = change(monkeypatch, tmp_path)
+    client = agent_client()
+    honest = client.decide(
+        "t1", "isolate_host", TARGET, call_id="c1"
+    )
+    assert honest["verdict"] == "deny"
+    assert reason in honest["reason"]
+    with pytest.raises(ServiceError) as refused:
+        client.redeem(
+            "t1", "isolate_host", TARGET, rid, "c1"
+        )
+    assert refused.value.status == 403
+    assert "the policy now denies this call" in (
+        refused.value.message
+    )
+    assert reason in refused.value.message
+    assert changes() == []
+    assert Ledger().request(rid)["spent_at"] is None
 
 
 def test_only_a_human_opens_a_run():

@@ -9,9 +9,11 @@ which can skip a check in its own process as easily as
 it can run one.
 
 From Module 5 the agent's harness asks the broker.
-The broker evaluates policy.yaml itself, keeps the
-ledger (runs, approval requests, searches), and runs
-the gate's checks when a paused call is redeemed. When
+The broker evaluates policy.yaml itself, when the
+agent asks about a call and again when a paused call
+is redeemed, keeps
+the ledger (runs, approval requests, searches), and
+runs the gate's checks at redemption. When
 a call may run, it mints a token, and a backend runs
 nothing without one. The harness still does what only
 it can do: pause the run, show the model a refusal,
@@ -27,9 +29,11 @@ checks the signature before any of these run):
                      allow (with a token), deny, or ask
                      (with a request id)
     redeem           the agent presents a paused call
-                     and the request it names; the gate
-                     checks it, and a token comes back
-                     only if all eight checks pass
+                     and the request it names; the
+                     policy must still allow the call,
+                     the gate checks it, and a token
+                     comes back only if all eight
+                     checks pass
     record_decision  an approver submits a signed
                      decision
     publish_head     the audit log's head, for the
@@ -258,6 +262,27 @@ class Broker:
         args = body["args"]
         named = str(body.get("request_id") or "")
         self.live(thread_id)
+        # The policy again, here: an approval is a
+        # human's judgement of a call the policy allowed
+        # them to make, and the inventory or policy.yaml
+        # may have changed since. On resume the harness
+        # asks `decide` first and is denied, but code
+        # running as the agent can skip that and come
+        # straight here.
+        #
+        # This runs before the gate, so for any tool
+        # name: evaluating search_telemetry takes a
+        # search from the run's cap. That gives the
+        # caller nothing `decide` does not, since it
+        # evaluates the same way.
+        decision = self.engine(thread_id).evaluate(
+            tool, args
+        )
+        if decision.verdict is Verdict.DENY:
+            raise Refused(
+                "the policy now denies this call: "
+                f"{decision.reason}"
+            )
         result = gate.verify(
             self.ledger,
             self.principals,
