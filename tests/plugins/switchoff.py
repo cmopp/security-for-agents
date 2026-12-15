@@ -72,6 +72,14 @@ DISPATCH = "tools/dispatch.py"
 BROKER = "identity/broker.py"
 LEDGER = "approval/ledger.py"
 
+# The redeem path's policy check, added on main after
+# m06-capstone.
+REDEEM_POLICY = (
+    "        if decision.verdict is Verdict.DENY:\n"
+    "            raise Refused(\n"
+    '                "the policy now denies this call: "\n'
+)
+
 SWITCHES = (
     # Module 3: the gate's seven checks, one by one.
     Switch(
@@ -397,6 +405,18 @@ SWITCHES = (
                 'alg != "none",\n'
                 "            },\n"
                 "        )\n",
+            ),
+        ),
+    ),
+    Switch(
+        "m05.redeem-policy",
+        "main",
+        "the policy's second look at redemption",
+        (
+            Edit(
+                BROKER,
+                REDEEM_POLICY,
+                off(REDEEM_POLICY),
             ),
         ),
     ),
